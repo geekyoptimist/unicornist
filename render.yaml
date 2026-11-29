@@ -1,0 +1,12 @@
+# One free Render web service runs the game server and serves the site.
+services:
+  - type: web
+    name: unicornist
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22

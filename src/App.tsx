@@ -1,0 +1,397 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Client } from 'boardgame.io/react';
+import { Local, SocketIO } from 'boardgame.io/multiplayer';
+import { LobbyClient } from 'boardgame.io/client';
+import type { BoardProps } from 'boardgame.io/react';
+import { GAME_NAME, SeatConfig, Unicornist, withSetup } from './game/game';
+import { generateBoard } from './game/board';
+import type { G } from './game/types';
+import { GameScreen, ExtraProps } from './ui/GameScreen';
+import { Board3D } from './ui/Board3D';
+import { PERSONAS, PERSONA_BY_ID } from './bots/founders';
+import { startBots } from './bots/runner';
+import { RulesModal } from './ui/Rules';
+import { PLAYER_COLORS } from './ui/theme';
+import { sfx } from './ui/sound';
+
+const SERVER = (import.meta as any).env?.VITE_SERVER_URL || (location.protocol.startsWith('http') ? location.origin : '');
+const DEMO = new URLSearchParams(location.search).has('demo');
+const DEMO_SPEED = Number(new URLSearchParams(location.search).get('speed') || 1);
+const ONLINE_ENABLED = !!SERVER && (import.meta as any).env?.VITE_OFFLINE !== '1';
+
+function store<T>(key: string, val?: T): T | null {
+  try {
+    if (val === undefined) {
+      const s = localStorage.getItem(key);
+      return s ? (JSON.parse(s) as T) : null;
+    }
+    localStorage.setItem(key, JSON.stringify(val));
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+type Route = { name: 'home' } | { name: 'solo'; id: number } | { name: 'room'; matchID: string };
+
+function parseRoute(): Route {
+  const h = location.hash.replace(/^#\/?/, '');
+  const [a, b] = h.split('/');
+  if (a === 'room' && b) return { name: 'room', matchID: b };
+  return { name: 'home' };
+}
+
+export default function App() {
+  const [route, setRoute] = useState<Route>(parseRoute());
+  const [solo, setSolo] = useState<{ seats: SeatConfig[]; key: number } | null>(null);
+  useEffect(() => {
+    const on = () => setRoute(parseRoute());
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+
+  const goHome = () => {
+    setSolo(null);
+    if (location.hash) location.hash = '';
+    setRoute({ name: 'home' });
+  };
+
+  if (solo) return <SoloGame key={solo.key} seats={solo.seats} onExit={goHome} />;
+  if (DEMO) return <SoloGame seats={PERSONAS.slice(0, 4).map((p) => ({ name: p.name, isBot: true, persona: p.id }))} onExit={() => (location.href = location.pathname)} demo />;
+  if (route.name === 'room') return <OnlineRoom matchID={route.matchID} onExit={goHome} />;
+  return (
+    <Home
+      onSolo={(seats) => setSolo({ seats, key: Date.now() })}
+      onRoom={(id) => {
+        location.hash = `#/room/${id}`;
+      }}
+    />
+  );
+}
+
+// ---------------- Home ----------------
+
+function HeroBoard() {
+  const g = useMemo(() => {
+    let s = Math.floor(Math.random() * 1e9);
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const board = generateBoard(rand);
+    const hack = board.hexes.find((h) => h.sector === 'saturated')!.id;
+    return { board, hack, buildings: {}, features: {}, players: {}, fx: [], fxSeq: 0 } as unknown as G;
+  }, []);
+  return <Board3D G={g} pick={null} fx={[]} autoRotate />;
+}
+
+function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (id: string) => void }) {
+  const [name, setName] = useState<string>(store<string>('uni-name') || '');
+  const [picked, setPicked] = useState<string[]>(['visionary', 'disruptor', 'growth']);
+  const [rules, setRules] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [friendsSize, setFriendsSize] = useState(4);
+
+  const toggle = (id: string) => {
+    sfx.click();
+    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= 3 ? [...p.slice(1), id] : [...p, id]));
+  };
+  const myName = name.trim() || 'You';
+
+  const startSolo = () => {
+    store('uni-name', name.trim());
+    const bots = picked.length >= 2 ? picked : ['visionary', 'disruptor'];
+    const seats: SeatConfig[] = [{ name: myName, isBot: false, persona: null }, ...bots.map((id) => ({ name: PERSONA_BY_ID[id].name, isBot: true, persona: id }))];
+    onSolo(seats);
+  };
+
+  const createRoom = async () => {
+    store('uni-name', name.trim());
+    setBusy(true);
+    setErr('');
+    try {
+      const lobby = new LobbyClient({ server: SERVER });
+      const { matchID } = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, setupData: { options: {} } });
+      const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: '0', playerName: myName });
+      store(`uni-room-${matchID}`, { playerID: '0', credentials: j.playerCredentials, name: myName });
+      onRoom(matchID);
+    } catch (e: any) {
+      setErr("Couldn't reach the game server. Try again in a moment, or play solo.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="home">
+      <div className="hero-board" aria-hidden>
+        <HeroBoard />
+      </div>
+      <main className="home-panel">
+        <h1 className="title">
+          Unicornist<span className="title-horn">🦄</span>
+        </h1>
+        <p className="tagline">Build startups. Dodge Hacks. Race to a $1B IPO.</p>
+        <label className="field">
+          <span>Your founder name</span>
+          <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
+        </label>
+
+        <section className="mode">
+          <h2>Play vs founder bots</h2>
+          <p className="muted">Pick up to 3 rivals.</p>
+          <div className="personas">
+            {PERSONAS.map((p) => (
+              <button key={p.id} className={`persona ${picked.includes(p.id) ? 'on' : ''}`} onClick={() => toggle(p.id)} aria-pressed={picked.includes(p.id)}>
+                <span className="p-emoji">{p.emoji}</span>
+                <span className="p-name">{p.name}</span>
+                <span className="p-tag">{p.tagline}</span>
+              </button>
+            ))}
+          </div>
+          <button className="btn primary big wide" onClick={startSolo} disabled={picked.length < 2}>
+            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${picked.length} bots`}
+          </button>
+        </section>
+
+        {ONLINE_ENABLED && (
+          <section className="mode">
+            <h2>Play with friends</h2>
+            <p className="muted">Get a link to share. Empty seats are filled with bots when you start.</p>
+            <div className="seg">
+              {[3, 4].map((n) => (
+                <button key={n} className={`seg-b ${friendsSize === n ? 'on' : ''}`} onClick={() => setFriendsSize(n)}>
+                  {n} players
+                </button>
+              ))}
+            </div>
+            <button className="btn big wide" onClick={createRoom} disabled={busy}>
+              {busy ? 'Creating room…' : 'Create a room'}
+            </button>
+            {err && <p className="err">{err}</p>}
+          </section>
+        )}
+        <button className="link" onClick={() => setRules(true)}>
+          How to play
+        </button>
+      </main>
+      {rules && <RulesModal onClose={() => setRules(false)} />}
+    </div>
+  );
+}
+
+// ---------------- Solo ----------------
+
+function UniBoard(props: BoardProps<G> & ExtraProps) {
+  if (props.G.stage === 'lobby') return <RoomLobby {...props} />;
+  return <GameScreen {...props} />;
+}
+
+function SoloGame({ seats, onExit, demo }: { seats: SeatConfig[]; onExit: () => void; demo?: boolean }) {
+  const { ClientC, stop } = useMemo(() => {
+    const mp = Local();
+    const game = withSetup({ seats });
+    const ClientC = Client({ game, board: UniBoard as any, multiplayer: mp, numPlayers: seats.length, debug: false, loading: Loading }) as any;
+    const bots = seats.map((s, i) => ({ s, i })).filter((x) => x.s.isBot).map((x) => ({ playerID: String(x.i) }));
+    const stop = startBots({ game, multiplayer: mp, numPlayers: seats.length, seats: bots, speed: demo ? () => DEMO_SPEED : undefined });
+    return { ClientC, stop };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => stop(), [stop]);
+  return demo ? <ClientC onExit={onExit} /> : <ClientC playerID="0" onExit={onExit} />;
+}
+
+function Loading() {
+  return <div className="loading">Setting up the market…</div>;
+}
+
+// ---------------- Online ----------------
+
+interface RoomCreds {
+  playerID: string;
+  credentials: string;
+  name: string;
+}
+
+function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }) {
+  const [creds, setCreds] = useState<RoomCreds | null>(store<RoomCreds>(`uni-room-${matchID}`));
+  const [match, setMatch] = useState<any>(null);
+  const [name, setName] = useState<string>(store<string>('uni-name') || '');
+  const [err, setErr] = useState('');
+  const lobby = useMemo(() => new LobbyClient({ server: SERVER }), []);
+
+  useEffect(() => {
+    if (creds) return;
+    let live = true;
+    const load = () =>
+      lobby
+        .getMatch(GAME_NAME, matchID)
+        .then((m) => live && setMatch(m))
+        .catch(() => live && setErr('This room does not exist or the server is asleep. Try again in a few seconds.'));
+    load();
+    const iv = setInterval(load, 3000);
+    return () => {
+      live = false;
+      clearInterval(iv);
+    };
+  }, [creds, matchID, lobby]);
+
+  const join = async () => {
+    const free = match?.players?.find((p: any) => !p.name);
+    if (!free) return setErr('This room is full.');
+    try {
+      const nm = name.trim() || 'Founder';
+      store('uni-name', name.trim());
+      const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: String(free.id), playerName: nm });
+      const c = { playerID: String(free.id), credentials: j.playerCredentials, name: nm };
+      store(`uni-room-${matchID}`, c);
+      setCreds(c);
+    } catch {
+      setErr("Couldn't join. The seat may have just been taken, try again.");
+    }
+  };
+
+  if (!creds) {
+    return (
+      <div className="home">
+        <div className="hero-board" aria-hidden>
+          <HeroBoard />
+        </div>
+        <main className="home-panel narrow">
+          <h1 className="title small">You're invited to Unicornist</h1>
+          <p className="tagline">Build startups, dodge Hacks, race your friends to a $1B IPO.</p>
+          {match && (
+            <ul className="seat-list">
+              {match.players.map((p: any) => (
+                <li key={p.id}>{p.name ? `🟢 ${p.name}` : '⚪ Open seat'}</li>
+              ))}
+            </ul>
+          )}
+          <label className="field">
+            <span>Your founder name</span>
+            <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
+          </label>
+          <button className="btn primary big wide" onClick={join} disabled={!match}>
+            Join the room
+          </button>
+          {err && <p className="err">{err}</p>}
+          <button className="link" onClick={onExit}>
+            Back
+          </button>
+        </main>
+      </div>
+    );
+  }
+  return <OnlineGame matchID={matchID} creds={creds} onExit={onExit} />;
+}
+
+function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCreds; onExit: () => void }) {
+  const ClientC = useMemo(
+    () =>
+      Client({
+        game: Unicornist,
+        board: UniBoard as any,
+        multiplayer: SocketIO({ server: SERVER }),
+        debug: false,
+        loading: Loading,
+      }) as any,
+    [],
+  );
+  // Host runs bots for bot seats (restored after a refresh)
+  useEffect(() => {
+    if (creds.playerID !== '0') return;
+    const bots = store<{ playerID: string; credentials: string }[]>(`uni-bots-${matchID}`);
+    if (!bots?.length) return;
+    return startBots({ game: Unicornist, multiplayer: SocketIO({ server: SERVER }), matchID, numPlayers: 4, seats: bots });
+  }, [matchID, creds.playerID]);
+  const invite = `${location.origin}${location.pathname}#/room/${matchID}`;
+  return <ClientC matchID={matchID} playerID={creds.playerID} credentials={creds.credentials} onExit={onExit} online inviteUrl={invite} turnSeconds={Number(new URLSearchParams(location.search).get('turn')) || 90} />;
+}
+
+function RoomLobby(props: BoardProps<G> & ExtraProps) {
+  const { matchData, playerID, moves, matchID, onExit, inviteUrl } = props;
+  const [copied, setCopied] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [picked, setPicked] = useState<string[]>(['visionary', 'disruptor', 'serial']);
+  const host = playerID === '0';
+  const seats = matchData || [];
+
+  const start = async () => {
+    setStarting(true);
+    const lobby = new LobbyClient({ server: SERVER });
+    const config: SeatConfig[] = [];
+    const botCreds: { playerID: string; credentials: string }[] = [];
+    let k = 0;
+    for (const s of seats) {
+      if (s.name) config.push({ name: s.name, isBot: false, persona: null });
+      else {
+        const id = picked[k++ % picked.length] || PERSONAS[k % PERSONAS.length].id;
+        const pname = PERSONA_BY_ID[id].name;
+        try {
+          const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: String(s.id), playerName: pname, data: { bot: true } });
+          botCreds.push({ playerID: String(s.id), credentials: j.playerCredentials });
+        } catch {
+          /* seat got taken by a human just now */
+        }
+        config.push({ name: pname, isBot: true, persona: id });
+      }
+    }
+    store(`uni-bots-${matchID}`, botCreds);
+    moves.startGame(config, Date.now());
+    if (botCreds.length) startBots({ game: Unicornist, multiplayer: SocketIO({ server: SERVER }), matchID, numPlayers: seats.length, seats: botCreds });
+  };
+
+  return (
+    <div className="home">
+      <div className="hero-board" aria-hidden>
+        <Board3D G={props.G} pick={null} fx={[]} autoRotate />
+      </div>
+      <main className="home-panel narrow">
+        <h1 className="title small">Room lobby</h1>
+        <p className="muted">Send this link to friends. They join with one click, no sign-up.</p>
+        <div className="invite">
+          <input readOnly value={inviteUrl} onFocus={(e) => e.currentTarget.select()} />
+          <button
+            className="btn primary"
+            onClick={() => {
+              navigator.clipboard?.writeText(inviteUrl || '');
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? 'Copied' : 'Copy link'}
+          </button>
+        </div>
+        <ul className="seat-list">
+          {seats.map((s: any) => (
+            <li key={s.id} style={{ ['--pc' as any]: PLAYER_COLORS[s.id % 4].hex }}>
+              <i className="dot" /> {s.name ? `${s.name}${String(s.id) === playerID ? ' (you)' : ''}` : 'Open seat, a bot plays if empty'}
+              {s.name && <span className="muted">{s.isConnected ? ' online' : ' away'}</span>}
+            </li>
+          ))}
+        </ul>
+        {host ? (
+          <>
+            <p className="muted">Bots for empty seats:</p>
+            <div className="personas compact">
+              {PERSONAS.map((p) => (
+                <button key={p.id} className={`persona ${picked.includes(p.id) ? 'on' : ''}`} onClick={() => setPicked((x) => (x.includes(p.id) ? x.filter((y) => y !== p.id) : [...x, p.id]))}>
+                  <span className="p-emoji">{p.emoji}</span>
+                  <span className="p-name">{p.name}</span>
+                </button>
+              ))}
+            </div>
+            <button className="btn primary big wide" onClick={start} disabled={starting}>
+              {starting ? 'Starting…' : 'Start the game'}
+            </button>
+          </>
+        ) : (
+          <p className="waiting">Waiting for the host to start…</p>
+        )}
+        <button className="link" onClick={onExit}>
+          Leave room
+        </button>
+      </main>
+    </div>
+  );
+}
