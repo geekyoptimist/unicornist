@@ -1,0 +1,221 @@
+// Core types for Unicornist. All state is plain JSON so boardgame.io can sync it.
+
+export const RESOURCES = ['cash', 'code', 'talent', 'users', 'ip'] as const;
+export type Resource = (typeof RESOURCES)[number];
+export type Hand = Record<Resource, number>;
+
+export type SectorType = Resource | 'saturated';
+
+export const RESOURCE_LABEL: Record<Resource, string> = {
+  cash: 'Cash',
+  code: 'Code',
+  talent: 'Talent',
+  users: 'Users',
+  ip: 'IP',
+};
+
+export const SECTOR_LABEL: Record<SectorType, string> = {
+  cash: 'Financial District',
+  code: 'Dev Hub',
+  talent: 'Campus',
+  users: 'Social Platform',
+  ip: 'Research Lab',
+  saturated: 'Saturated Market',
+};
+
+export interface Hex {
+  id: number;
+  q: number;
+  r: number;
+  x: number;
+  y: number;
+  sector: SectorType;
+  demand: number | null; // 2..12, null for the Saturated Market
+  vertices: number[];
+  edges: number[];
+}
+
+export interface Vertex {
+  id: number;
+  x: number;
+  y: number;
+  hexes: number[];
+  adj: number[]; // neighbouring vertex ids
+  edges: number[];
+}
+
+export interface Edge {
+  id: number;
+  v: [number, number];
+  hexes: number[];
+}
+
+export type PortKind = Resource | 'any';
+export interface Port {
+  id: number;
+  kind: PortKind;
+  ratio: number; // 2 or 3
+  edge: number;
+  vertices: [number, number];
+  x: number; // label position (outside the coast)
+  y: number;
+}
+
+export interface Board {
+  hexes: Hex[];
+  vertices: Vertex[];
+  edges: Edge[];
+  ports: Port[];
+}
+
+export type RDType = 'hacker' | 'patent' | 'grant' | 'hackathon' | 'takeover' | 'pivot' | 'demoday';
+
+export const RD_LABEL: Record<RDType, string> = {
+  hacker: 'Hacker',
+  patent: 'Patent',
+  grant: 'Grant',
+  hackathon: 'Hackathon',
+  takeover: 'Hostile Takeover',
+  pivot: 'Pivot',
+  demoday: 'Demo Day',
+};
+
+export const RD_TEXT: Record<RDType, string> = {
+  hacker: 'Move the Hack to a rival Sector and steal 1 card from a player there.',
+  patent: '+1 Valuation ($100M). Stays hidden until the game ends.',
+  grant: 'Take any 2 resources from the bank.',
+  hackathon: 'Build 2 Features for free right away.',
+  takeover: 'Name a resource. Every rival hands you all of it.',
+  pivot: 'Swap the Demand tokens of two Sectors that each touch one of your buildings.',
+  demoday: 'For the rest of this turn, your Open Market trades are 2 for 1.',
+};
+
+export interface RDCard {
+  type: RDType;
+  bought: number; // turn number it was bought on
+}
+
+export interface PlayerState {
+  name: string;
+  isBot: boolean;
+  persona: string | null; // founder archetype id for bots
+  color: number; // index into the colour palette
+  hand: Hand;
+  rd: RDCard[]; // hidden from rivals in playerView
+  rdCount: number; // public count
+  handCount?: number; // set in player views (rivals' hands are hidden)
+  hackersPlayed: number;
+  piecesLeft: { feature: number; funding: number; unicorn: number };
+}
+
+export interface Building {
+  owner: string;
+  kind: 'funding' | 'unicorn';
+}
+
+export type Stage =
+  | 'lobby'
+  | 'setupFunding'
+  | 'setupFeature'
+  | 'preroll'
+  | 'discard'
+  | 'moveHack'
+  | 'steal'
+  | 'main'
+  | 'over';
+
+export interface Offer {
+  id: number;
+  from: string;
+  to: string | 'all';
+  give: Hand; // what `from` gives
+  want: Hand; // what `from` receives
+  responses: Record<string, 'accept' | 'decline'>;
+  counterTo?: number; // id of the offer this counters
+}
+
+export interface LogEntry {
+  n: number;
+  pid: string | null;
+  text: string;
+  kind?: 'roll' | 'build' | 'hack' | 'trade' | 'rd' | 'win' | 'info' | 'chat';
+}
+
+/** Something that happened, for animations and sounds. Keyed by an increasing seq. */
+export interface FxEvent {
+  seq: number;
+  type:
+    | 'roll'
+    | 'revenue'
+    | 'build'
+    | 'hack'
+    | 'steal'
+    | 'trade'
+    | 'rd'
+    | 'burn'
+    | 'ipo'
+    | 'bonus';
+  pid?: string;
+  data?: any;
+}
+
+export interface GameOptions {
+  balancedDice: boolean;
+  friendlyHack: boolean; // "Too small to hack"
+  target: number; // Valuation needed to IPO (10)
+}
+
+export interface G {
+  board: Board;
+  stage: Stage;
+  players: Record<string, PlayerState>;
+  order: string[]; // seating order for normal play
+  setupQueue: string[]; // snake order for the Seed Round
+  setupIndex: number;
+  setupLastVertex: number | null;
+  buildings: Record<number, Building>;
+  features: Record<number, string>;
+  hack: number; // hex id
+  bank: Hand;
+  deck: RDType[];
+  diceDeck: number[]; // for balanced dice
+  dice: [number, number] | null;
+  turn: number;
+  rdPlayedThisTurn: boolean;
+  freeFeatures: number;
+  demoDay: boolean;
+  discardPending: Record<string, number>;
+  stealCandidates: string[];
+  hackReturnStage: Stage; // stage to go back to after a Hacker card
+  pmf: { holder: string | null; length: number };
+  boardControl: { holder: string | null; count: number };
+  offers: Offer[];
+  nextOfferId: number;
+  log: LogEntry[];
+  logN: number;
+  fx: FxEvent[];
+  fxSeq: number;
+  winner: string | null;
+  options: GameOptions;
+  startedAt: number | null; // ms timestamp from the first client, for share card
+  endedAt: number | null;
+  stats: Record<string, { trades: number; hacked: number; built: number }>;
+}
+
+export const emptyHand = (): Hand => ({ cash: 0, code: 0, talent: 0, users: 0, ip: 0 });
+
+export const handSize = (h: Hand) => RESOURCES.reduce((s, r) => s + h[r], 0);
+
+export const COSTS = {
+  feature: { cash: 0, code: 1, talent: 1, users: 0, ip: 0 } as Hand,
+  funding: { cash: 1, code: 1, talent: 1, users: 1, ip: 0 } as Hand,
+  unicorn: { cash: 3, code: 0, talent: 0, users: 0, ip: 2 } as Hand,
+  rd: { cash: 0, code: 0, talent: 1, users: 1, ip: 1 } as Hand,
+};
+
+export type BuildKind = keyof typeof COSTS;
+
+export const PIECES = { feature: 15, funding: 5, unicorn: 4 };
+
+export const PMF_MIN = 5;
+export const BOARD_CONTROL_MIN = 3;

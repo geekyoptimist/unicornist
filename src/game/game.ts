@@ -1,0 +1,718 @@
+import { ActivePlayers, INVALID_MOVE } from 'boardgame.io/core';
+import type { Ctx, Game } from 'boardgame.io';
+import { generateBoard, shuffle } from './board';
+import {
+  bankRate,
+  canAfford,
+  featureEdgeLegal,
+  hackTargets,
+  legalFundings,
+  legalUnicorns,
+  pay,
+  publicValuation,
+  stealCandidates,
+  updateBoardControl,
+  updatePMF,
+  valuation,
+  vertexFree,
+} from './rules';
+import {
+  COSTS,
+  FxEvent,
+  G,
+  GameOptions,
+  Hand,
+  LogEntry,
+  PIECES,
+  PlayerState,
+  RDType,
+  RD_LABEL,
+  RESOURCES,
+  RESOURCE_LABEL,
+  Resource,
+  emptyHand,
+  handSize,
+} from './types';
+
+export const GAME_NAME = 'unicornist';
+
+export interface SeatConfig {
+  name: string;
+  isBot: boolean;
+  persona: string | null;
+}
+
+export interface SetupData {
+  seats?: SeatConfig[]; // when present the game skips the lobby
+  options?: Partial<GameOptions>;
+}
+
+const DEFAULT_OPTIONS: GameOptions = { balancedDice: false, friendlyHack: true, target: 10 };
+
+const RD_DECK: RDType[] = [
+  ...Array(13).fill('hacker'),
+  ...Array(5).fill('patent'),
+  'grant',
+  'grant',
+  'hackathon',
+  'hackathon',
+  'takeover',
+  'pivot',
+  'demoday',
+];
+
+type MoveCtx = {
+  G: G;
+  ctx: Ctx;
+  playerID: string;
+  events: any;
+  random: any;
+};
+
+// ---------- helpers ----------
+
+function log(G: G, pid: string | null, text: string, kind: LogEntry['kind'] = 'info') {
+  G.logN += 1;
+  G.log.push({ n: G.logN, pid, text, kind });
+  if (G.log.length > 120) G.log.splice(0, G.log.length - 120);
+}
+
+function fx(G: G, e: Omit<FxEvent, 'seq'>) {
+  G.fxSeq += 1;
+  G.fx.push({ ...e, seq: G.fxSeq });
+  if (G.fx.length > 40) G.fx.splice(0, G.fx.length - 40);
+}
+
+const nameOf = (G: G, pid: string) => G.players[pid]?.name ?? `Player ${Number(pid) + 1}`;
+
+function handText(h: Hand) {
+  return RESOURCES.filter((r) => h[r] > 0)
+    .map((r) => `${h[r]} ${RESOURCE_LABEL[r]}`)
+    .join(', ');
+}
+
+function makePlayer(seat: SeatConfig, color: number): PlayerState {
+  return {
+    name: seat.name,
+    isBot: seat.isBot,
+    persona: seat.persona,
+    color,
+    hand: emptyHand(),
+    rd: [],
+    rdCount: 0,
+    hackersPlayed: 0,
+    piecesLeft: { ...PIECES },
+  };
+}
+
+function beginSetup(G: G, seats: SeatConfig[], random: any) {
+  const ids = seats.map((_, i) => String(i));
+  ids.forEach((pid, i) => {
+    G.players[pid] = makePlayer(seats[i], i);
+    G.stats[pid] = { trades: 0, hacked: 0, built: 0 };
+  });
+  G.order = shuffle(ids, () => random.Number());
+  G.setupQueue = [...G.order, ...G.order.slice().reverse()];
+  G.setupIndex = 0;
+  G.stage = 'setupFunding';
+  log(G, null, `Seed Round: ${G.order.map((p) => nameOf(G, p)).join(', ')}. Place a Funding and a Feature.`);
+}
+
+const isCurrent = (ctx: Ctx, pid: string) => ctx.currentPlayer === pid;
+
+function checkWin(G: G, pid: string) {
+  if (G.winner) return;
+  if (valuation(G, pid, true) >= G.options.target) {
+    G.winner = pid;
+    G.stage = 'over';
+    log(G, pid, `${nameOf(G, pid)} IPOs at a $${valuation(G, pid) / 10}B valuation!`, 'win');
+    fx(G, { type: 'ipo', pid });
+  }
+}
+
+function afterChainChange(G: G) {
+  const res = updatePMF(G);
+  if (res.changed) {
+    if (res.holder) {
+      log(G, res.holder, `${nameOf(G, res.holder)} hits PMF with a ${G.pmf.length}-Feature chain (+$200M).`, 'build');
+      fx(G, { type: 'bonus', pid: res.holder, data: { bonus: 'pmf' } });
+    } else log(G, null, 'PMF goes back to the middle.');
+  }
+}
+
+function produce(G: G, roll: number) {
+  const demand: Record<Resource, Record<string, number>> = {
+    cash: {},
+    code: {},
+    talent: {},
+    users: {},
+    ip: {},
+  };
+  const hexHits: { hex: number; pid: string; res: Resource; n: number }[] = [];
+  for (const hex of G.board.hexes) {
+    if (hex.demand !== roll || hex.sector === 'saturated' || hex.id === G.hack) continue;
+    for (const v of hex.vertices) {
+      const b = G.buildings[v];
+      if (!b) continue;
+      const n = b.kind === 'unicorn' ? 2 : 1;
+      demand[hex.sector][b.owner] = (demand[hex.sector][b.owner] || 0) + n;
+      hexHits.push({ hex: hex.id, pid: b.owner, res: hex.sector, n });
+    }
+  }
+  const gains: Record<string, Hand> = {};
+  for (const r of RESOURCES) {
+    const total = Object.values(demand[r]).reduce((s, n) => s + n, 0);
+    if (total === 0) continue;
+    const owners = Object.keys(demand[r]);
+    if (total > G.bank[r] && owners.length > 1) {
+      log(G, null, `The bank is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`);
+      continue;
+    }
+    for (const pid of owners) {
+      const n = Math.min(demand[r][pid], G.bank[r]);
+      G.bank[r] -= n;
+      G.players[pid].hand[r] += n;
+      gains[pid] = gains[pid] || emptyHand();
+      gains[pid][r] += n;
+    }
+  }
+  const blocked = G.board.hexes.find((h) => h.id === G.hack && h.demand === roll);
+  if (blocked) log(G, null, `The Hack blocks the ${roll} on ${blocked.sector === 'saturated' ? 'the Saturated Market' : 'a Sector'}.`, 'hack');
+  const pids = Object.keys(gains);
+  if (pids.length) {
+    log(G, null, pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join('; '), 'roll');
+  } else if (!blocked) log(G, null, `No Revenue on ${roll}.`, 'roll');
+  fx(G, { type: 'revenue', data: { roll, hits: hexHits.filter((h) => gains[h.pid]), gains } });
+}
+
+function startHackMove(G: G, returnStage: G['stage']) {
+  G.hackReturnStage = returnStage;
+  G.stage = 'moveHack';
+}
+
+function enterDiscardOrHack(G: G) {
+  G.discardPending = {};
+  for (const pid of G.order) {
+    const n = handSize(G.players[pid].hand);
+    if (n > 7) G.discardPending[pid] = Math.floor(n / 2);
+  }
+  if (Object.keys(G.discardPending).length) {
+    G.stage = 'discard';
+    log(G, null, `Burn Rate: ${Object.keys(G.discardPending).map((p) => `${nameOf(G, p)} discards ${G.discardPending[p]}`).join(', ')}.`, 'hack');
+    fx(G, { type: 'burn', data: { ...G.discardPending } });
+  } else startHackMove(G, 'main');
+}
+
+function doSteal(G: G, pid: string, victim: string, random: any) {
+  const vh = G.players[victim].hand;
+  const pool: Resource[] = [];
+  for (const r of RESOURCES) for (let i = 0; i < vh[r]; i++) pool.push(r);
+  if (!pool.length) return;
+  const r = pool[Math.floor(random.Number() * pool.length)];
+  vh[r] -= 1;
+  G.players[pid].hand[r] += 1;
+  G.stats[victim].hacked += 1;
+  log(G, pid, `${nameOf(G, pid)} breaches ${nameOf(G, victim)} and steals a card.`, 'hack');
+  fx(G, { type: 'steal', pid, data: { victim, res: r } });
+}
+
+function clearOffers(G: G) {
+  G.offers = [];
+}
+
+function validHand(h: any): h is Hand {
+  if (!h || typeof h !== 'object') return false;
+  return RESOURCES.every((r) => Number.isInteger(h[r] ?? 0) && (h[r] ?? 0) >= 0);
+}
+
+function normHand(h: any): Hand {
+  const out = emptyHand();
+  for (const r of RESOURCES) out[r] = Math.max(0, Math.floor(Number(h?.[r] ?? 0)));
+  return out;
+}
+
+function nextInOrder(G: G, pid: string) {
+  const i = G.order.indexOf(pid);
+  return G.order[(i + 1) % G.order.length];
+}
+
+function rollDice(G: G, random: any): [number, number] {
+  if (G.options.balancedDice) {
+    if (G.diceDeck.length < 6) {
+      const deck: number[] = [];
+      for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) deck.push(a * 10 + b);
+      G.diceDeck = shuffle(deck, () => random.Number());
+    }
+    const d = G.diceDeck.pop()!;
+    return [Math.floor(d / 10), d % 10];
+  }
+  return [random.D6(), random.D6()];
+}
+
+// ---------- the game ----------
+
+export const Unicornist: Game<G, any, SetupData> = {
+  name: GAME_NAME,
+  minPlayers: 3,
+  maxPlayers: 4,
+  disableUndo: true,
+
+  setup: ({ ctx, random }, setupData) => {
+    const options = { ...DEFAULT_OPTIONS, ...(setupData?.options || {}) };
+    const G: G = {
+      board: generateBoard(() => random.Number()),
+      stage: 'lobby',
+      players: {},
+      order: [],
+      setupQueue: [],
+      setupIndex: 0,
+      setupLastVertex: null,
+      buildings: {},
+      features: {},
+      hack: 0,
+      bank: { cash: 19, code: 19, talent: 19, users: 19, ip: 19 },
+      deck: shuffle(RD_DECK, () => random.Number()),
+      diceDeck: [],
+      dice: null,
+      turn: 0,
+      rdPlayedThisTurn: false,
+      freeFeatures: 0,
+      demoDay: false,
+      discardPending: {},
+      stealCandidates: [],
+      hackReturnStage: 'main',
+      pmf: { holder: null, length: 0 },
+      boardControl: { holder: null, count: 0 },
+      offers: [],
+      nextOfferId: 1,
+      log: [],
+      logN: 0,
+      fx: [],
+      fxSeq: 0,
+      winner: null,
+      options,
+      startedAt: null,
+      endedAt: null,
+      stats: {},
+    };
+    G.hack = G.board.hexes.find((h) => h.sector === 'saturated')!.id;
+    // Placeholder seats so the lobby can show something.
+    for (let i = 0; i < ctx.numPlayers; i++) {
+      G.players[String(i)] = makePlayer({ name: `Seat ${i + 1}`, isBot: false, persona: null }, i);
+      G.stats[String(i)] = { trades: 0, hacked: 0, built: 0 };
+    }
+    if (setupData?.seats && setupData.seats.length === ctx.numPlayers) {
+      beginSetup(G, setupData.seats, random);
+    }
+    return G;
+  },
+
+  turn: {
+    activePlayers: ActivePlayers.ALL,
+    order: {
+      first: ({ G, ctx }) => {
+        if (G.stage === 'lobby' || !G.setupQueue.length) return 0;
+        return ctx.playOrder.indexOf(G.setupQueue[0]);
+      },
+      next: ({ G, ctx }) => {
+        let pid: string;
+        if (G.stage === 'setupFunding' || G.stage === 'setupFeature') pid = G.setupQueue[G.setupIndex];
+        else if (G.stage === 'lobby') pid = ctx.currentPlayer;
+        else pid = nextInOrder(G, ctx.currentPlayer);
+        return ctx.playOrder.indexOf(pid);
+      },
+    },
+  },
+
+  moves: {
+    /** Online lobby: the host fills seats (humans keep their names, empty seats become bots) and starts. */
+    startGame: {
+      move: ({ G, ctx, playerID, events, random }: MoveCtx, seats: SeatConfig[], startedAt?: number) => {
+        if (G.stage !== 'lobby' || playerID !== '0') return INVALID_MOVE;
+        if (!Array.isArray(seats) || seats.length !== ctx.numPlayers) return INVALID_MOVE;
+        beginSetup(
+          G,
+          seats.map((s) => ({ name: String(s.name).slice(0, 24), isBot: !!s.isBot, persona: s.persona ?? null })),
+          random,
+        );
+        G.startedAt = startedAt ?? null;
+        events.endTurn({ next: G.setupQueue[0] });
+      },
+      client: false,
+    },
+
+    markStart: ({ G }: MoveCtx, t: number) => {
+      if (G.startedAt == null) G.startedAt = t;
+    },
+
+    placeFunding: ({ G, ctx, playerID }: MoveCtx, vid: number) => {
+      if (G.stage !== 'setupFunding' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      if (!G.board.vertices[vid] || !vertexFree(G, vid)) return INVALID_MOVE;
+      const p = G.players[playerID];
+      G.buildings[vid] = { owner: playerID, kind: 'funding' };
+      p.piecesLeft.funding -= 1;
+      G.setupLastVertex = vid;
+      G.stage = 'setupFeature';
+      const second = G.setupIndex >= G.order.length;
+      if (second) {
+        const got = emptyHand();
+        for (const h of G.board.vertices[vid].hexes) {
+          const s = G.board.hexes[h].sector;
+          if (s === 'saturated') continue;
+          got[s] += 1;
+          p.hand[s] += 1;
+          G.bank[s] -= 1;
+        }
+        log(G, playerID, `${p.name} raises a second Funding and collects ${handText(got) || 'nothing'}.`, 'build');
+        fx(G, { type: 'revenue', data: { roll: 0, hits: G.board.vertices[vid].hexes.filter((h) => G.board.hexes[h].sector !== 'saturated').map((h) => ({ hex: h, pid: playerID, res: G.board.hexes[h].sector, n: 1 })), gains: { [playerID]: got } } });
+      } else log(G, playerID, `${p.name} places a Funding.`, 'build');
+      fx(G, { type: 'build', pid: playerID, data: { kind: 'funding', vertex: vid } });
+    },
+
+    placeFeature: ({ G, ctx, playerID, events }: MoveCtx, eid: number) => {
+      if (G.stage !== 'setupFeature' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      if (!G.board.edges[eid] || !featureEdgeLegal(G, playerID, eid, G.setupLastVertex)) return INVALID_MOVE;
+      G.features[eid] = playerID;
+      G.players[playerID].piecesLeft.feature -= 1;
+      fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
+      G.setupIndex += 1;
+      G.setupLastVertex = null;
+      if (G.setupIndex >= G.setupQueue.length) {
+        G.stage = 'preroll';
+        G.turn = 1;
+        log(G, null, 'The Seed Round is done. First Quarter begins.');
+        events.endTurn({ next: G.order[0] });
+      } else {
+        G.stage = 'setupFunding';
+        events.endTurn({ next: G.setupQueue[G.setupIndex] });
+      }
+    },
+
+    roll: {
+      move: ({ G, ctx, playerID, random }: MoveCtx) => {
+        if (G.stage !== 'preroll' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+        checkWin(G, playerID); // a bonus can arrive on a rival's turn; you IPO at the start of your own
+        if (G.winner) return;
+        const d = rollDice(G, random);
+        G.dice = d;
+        const total = d[0] + d[1];
+        log(G, playerID, `${nameOf(G, playerID)} rolls ${total}.`, 'roll');
+        fx(G, { type: 'roll', pid: playerID, data: { dice: d, total } });
+        if (total === 7) {
+          enterDiscardOrHack(G);
+        } else {
+          produce(G, total);
+          G.stage = 'main';
+        }
+      },
+      client: false,
+    },
+
+    discard: ({ G, playerID }: MoveCtx, cards: Hand) => {
+      if (G.stage !== 'discard') return INVALID_MOVE;
+      const need = G.discardPending[playerID];
+      if (!need || !validHand(cards)) return INVALID_MOVE;
+      const c = normHand(cards);
+      if (handSize(c) !== need || !canAfford(G.players[playerID].hand, c)) return INVALID_MOVE;
+      pay(G.players[playerID].hand, c, G.bank);
+      delete G.discardPending[playerID];
+      log(G, playerID, `${nameOf(G, playerID)} burns ${need} cards.`);
+      if (!Object.keys(G.discardPending).length) startHackMove(G, 'main');
+    },
+
+    moveHack: {
+      move: ({ G, ctx, playerID, random }: MoveCtx, hexId: number) => {
+        if (G.stage !== 'moveHack' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+        if (!hackTargets(G, playerID).includes(hexId)) return INVALID_MOVE;
+        G.hack = hexId;
+        fx(G, { type: 'hack', pid: playerID, data: { hex: hexId } });
+        const hex = G.board.hexes[hexId];
+        log(G, playerID, `${nameOf(G, playerID)} sends the Hack to ${hex.demand ? `the ${hex.demand}` : 'the Saturated Market'}.`, 'hack');
+        const cands = stealCandidates(G, playerID, hexId);
+        if (cands.length === 0) {
+          G.stage = G.hackReturnStage;
+        } else if (cands.length === 1) {
+          doSteal(G, playerID, cands[0], random);
+          G.stage = G.hackReturnStage;
+        } else {
+          G.stealCandidates = cands;
+          G.stage = 'steal';
+        }
+      },
+      client: false,
+    },
+
+    steal: {
+      move: ({ G, ctx, playerID, random }: MoveCtx, victim: string) => {
+        if (G.stage !== 'steal' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+        if (!G.stealCandidates.includes(victim)) return INVALID_MOVE;
+        doSteal(G, playerID, victim, random);
+        G.stealCandidates = [];
+        G.stage = G.hackReturnStage;
+      },
+      client: false,
+    },
+
+    buildFeature: ({ G, ctx, playerID }: MoveCtx, eid: number) => {
+      if (!(G.stage === 'main' || (G.stage === 'preroll' && G.freeFeatures > 0)) || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      const p = G.players[playerID];
+      if (p.piecesLeft.feature <= 0) return INVALID_MOVE;
+      if (!G.board.edges[eid] || !featureEdgeLegal(G, playerID, eid)) return INVALID_MOVE;
+      if (G.freeFeatures > 0) G.freeFeatures -= 1;
+      else {
+        if (!canAfford(p.hand, COSTS.feature)) return INVALID_MOVE;
+        pay(p.hand, COSTS.feature, G.bank);
+      }
+      G.features[eid] = playerID;
+      p.piecesLeft.feature -= 1;
+      G.stats[playerID].built += 1;
+      log(G, playerID, `${p.name} ships a Feature.`, 'build');
+      fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
+      afterChainChange(G);
+      checkWin(G, playerID);
+    },
+
+    buildFunding: ({ G, ctx, playerID }: MoveCtx, vid: number) => {
+      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      const p = G.players[playerID];
+      if (p.piecesLeft.funding <= 0 || !canAfford(p.hand, COSTS.funding)) return INVALID_MOVE;
+      if (!legalFundings(G, playerID).includes(vid)) return INVALID_MOVE;
+      pay(p.hand, COSTS.funding, G.bank);
+      G.buildings[vid] = { owner: playerID, kind: 'funding' };
+      p.piecesLeft.funding -= 1;
+      G.stats[playerID].built += 1;
+      log(G, playerID, `${p.name} closes a Funding round (+$100M).`, 'build');
+      fx(G, { type: 'build', pid: playerID, data: { kind: 'funding', vertex: vid } });
+      afterChainChange(G); // a new building can cut a rival's chain
+      checkWin(G, playerID);
+    },
+
+    buildUnicorn: ({ G, ctx, playerID }: MoveCtx, vid: number) => {
+      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      const p = G.players[playerID];
+      if (p.piecesLeft.unicorn <= 0 || !canAfford(p.hand, COSTS.unicorn)) return INVALID_MOVE;
+      if (!legalUnicorns(G, playerID).includes(vid)) return INVALID_MOVE;
+      pay(p.hand, COSTS.unicorn, G.bank);
+      G.buildings[vid] = { owner: playerID, kind: 'unicorn' };
+      p.piecesLeft.unicorn -= 1;
+      p.piecesLeft.funding += 1;
+      G.stats[playerID].built += 1;
+      log(G, playerID, `${p.name} becomes a Unicorn (+$200M).`, 'build');
+      fx(G, { type: 'build', pid: playerID, data: { kind: 'unicorn', vertex: vid } });
+      checkWin(G, playerID);
+    },
+
+    buyRD: ({ G, ctx, playerID }: MoveCtx) => {
+      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      const p = G.players[playerID];
+      if (!G.deck.length || !canAfford(p.hand, COSTS.rd)) return INVALID_MOVE;
+      pay(p.hand, COSTS.rd, G.bank);
+      const card = G.deck.pop()!;
+      p.rd.push({ type: card, bought: G.turn });
+      p.rdCount = p.rd.length;
+      log(G, playerID, `${p.name} funds an R&D project.`, 'rd');
+      fx(G, { type: 'rd', pid: playerID, data: { bought: true } });
+      checkWin(G, playerID);
+    },
+
+    playRD: {
+      move: ({ G, ctx, playerID }: MoveCtx, type: RDType, args?: any) => {
+        if (!isCurrent(ctx, playerID) || G.rdPlayedThisTurn) return INVALID_MOVE;
+        if (G.stage !== 'main' && G.stage !== 'preroll') return INVALID_MOVE;
+        const p = G.players[playerID];
+        const idx = p.rd.findIndex((c) => c.type === type && c.bought < G.turn);
+        if (idx < 0 || type === 'patent') return INVALID_MOVE;
+
+        if (type === 'grant') {
+          const picks: Resource[] = Array.isArray(args?.res) ? args.res : [];
+          if (picks.length !== 2 || !picks.every((r) => RESOURCES.includes(r))) return INVALID_MOVE;
+          const need = emptyHand();
+          picks.forEach((r) => (need[r] += 1));
+          if (!canAfford(G.bank, need)) return INVALID_MOVE;
+          pay(G.bank, need);
+          for (const r of RESOURCES) p.hand[r] += need[r];
+          log(G, playerID, `${p.name} lands a Grant: ${handText(need)}.`, 'rd');
+        } else if (type === 'takeover') {
+          const r: Resource = args?.res;
+          if (!RESOURCES.includes(r)) return INVALID_MOVE;
+          let total = 0;
+          for (const o of G.order) {
+            if (o === playerID) continue;
+            total += G.players[o].hand[r];
+            G.players[o].hand[r] = 0;
+          }
+          p.hand[r] += total;
+          log(G, playerID, `${p.name} launches a Hostile Takeover and takes ${total} ${RESOURCE_LABEL[r]}.`, 'rd');
+        } else if (type === 'hackathon') {
+          const remaining = p.piecesLeft.feature;
+          G.freeFeatures = Math.min(2, remaining);
+          log(G, playerID, `${p.name} runs a Hackathon: 2 free Features.`, 'rd');
+        } else if (type === 'demoday') {
+          G.demoDay = true;
+          log(G, playerID, `${p.name} nails Demo Day: Open Market trades are 2 for 1 this turn.`, 'rd');
+        } else if (type === 'pivot') {
+          const a = Number(args?.a);
+          const b = Number(args?.b);
+          const ha = G.board.hexes[a];
+          const hb = G.board.hexes[b];
+          if (!ha || !hb || a === b || ha.demand == null || hb.demand == null) return INVALID_MOVE;
+          const touches = (h: typeof ha) => h.vertices.some((v) => G.buildings[v]?.owner === playerID);
+          if (!touches(ha) || !touches(hb)) return INVALID_MOVE;
+          // 6-and-8 rule still applies after the swap
+          const nd = G.board.hexes.map((h) => (h.id === a ? hb.demand : h.id === b ? ha.demand : h.demand));
+          const hot = (n: number | null) => n === 6 || n === 8;
+          for (const h of G.board.hexes) {
+            if (!hot(nd[h.id])) continue;
+            for (const v of h.vertices) {
+              for (const h2 of G.board.vertices[v].hexes) {
+                if (h2 !== h.id && hot(nd[h2])) return INVALID_MOVE;
+              }
+            }
+          }
+          const t = ha.demand;
+          ha.demand = hb.demand;
+          hb.demand = t;
+          log(G, playerID, `${p.name} pivots: swaps the ${hb.demand} and ${ha.demand}.`, 'rd');
+        } else if (type === 'hacker') {
+          p.hackersPlayed += 1;
+          log(G, playerID, `${p.name} plays a Hacker.`, 'rd');
+          const bc = updateBoardControl(G);
+          if (bc.changed && bc.holder) {
+            log(G, bc.holder, `${nameOf(G, bc.holder)} takes Board Control (+$200M).`, 'rd');
+            fx(G, { type: 'bonus', pid: bc.holder, data: { bonus: 'board' } });
+          }
+          startHackMove(G, G.stage);
+        }
+        p.rd.splice(idx, 1);
+        p.rdCount = p.rd.length;
+        G.rdPlayedThisTurn = true;
+        fx(G, { type: 'rd', pid: playerID, data: { played: type } });
+        checkWin(G, playerID);
+      },
+      client: false,
+    },
+
+    bankTrade: ({ G, ctx, playerID }: MoveCtx, give: Resource, get: Resource) => {
+      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      if (!RESOURCES.includes(give) || !RESOURCES.includes(get) || give === get) return INVALID_MOVE;
+      const p = G.players[playerID];
+      const rate = bankRate(G, playerID, give);
+      if (p.hand[give] < rate || G.bank[get] < 1) return INVALID_MOVE;
+      p.hand[give] -= rate;
+      G.bank[give] += rate;
+      p.hand[get] += 1;
+      G.bank[get] -= 1;
+      log(G, playerID, `${p.name} trades ${rate} ${RESOURCE_LABEL[give]} on the Open Market for 1 ${RESOURCE_LABEL[get]}.`, 'trade');
+      fx(G, { type: 'trade', pid: playerID, data: { bank: true } });
+    },
+
+    /** The active player sends a term sheet to everyone. */
+    offerTrade: ({ G, ctx, playerID }: MoveCtx, give: Hand, want: Hand) => {
+      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      const g = normHand(give);
+      const w = normHand(want);
+      if (handSize(g) < 1 || handSize(w) < 1 || !canAfford(G.players[playerID].hand, g)) return INVALID_MOVE;
+      if (RESOURCES.some((r) => g[r] > 0 && w[r] > 0)) return INVALID_MOVE;
+      if (G.offers.filter((o) => o.from === playerID).length >= 3) G.offers.shift();
+      const id = G.nextOfferId++;
+      G.offers.push({ id, from: playerID, to: 'all', give: g, want: w, responses: {} });
+      log(G, playerID, `${nameOf(G, playerID)} offers ${handText(g)} for ${handText(w)}.`, 'trade');
+    },
+
+    respondOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
+      const o = G.offers.find((x) => x.id === offerId);
+      if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
+      if (accept && !canAfford(G.players[playerID].hand, o.want)) return INVALID_MOVE;
+      o.responses[playerID] = accept ? 'accept' : 'decline';
+    },
+
+    /** A rival answers with their own terms. */
+    counterOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, give: Hand, want: Hand) => {
+      if (G.stage !== 'main' || isCurrent(ctx, playerID)) return INVALID_MOVE;
+      const base = G.offers.find((x) => x.id === offerId);
+      if (!base) return INVALID_MOVE;
+      const g = normHand(give);
+      const w = normHand(want);
+      if (handSize(g) < 1 || handSize(w) < 1 || !canAfford(G.players[playerID].hand, g)) return INVALID_MOVE;
+      G.offers = G.offers.filter((x) => !(x.from === playerID && x.counterTo === offerId));
+      base.responses[playerID] = 'decline';
+      const id = G.nextOfferId++;
+      G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId });
+      log(G, playerID, `${nameOf(G, playerID)} counters: ${handText(g)} for ${handText(w)}.`, 'trade');
+    },
+
+    /** The active player closes a deal: with an accepter of their own offer, or by accepting a counter. */
+    acceptOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, withPid?: string) => {
+      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      const o = G.offers.find((x) => x.id === offerId);
+      if (!o) return INVALID_MOVE;
+      let giver: string, taker: string; // giver gives o.give to taker, taker gives o.want to giver
+      if (o.from === playerID) {
+        if (!withPid || o.responses[withPid] !== 'accept') return INVALID_MOVE;
+        giver = playerID;
+        taker = withPid;
+      } else if (o.to === playerID) {
+        giver = o.from;
+        taker = playerID;
+      } else return INVALID_MOVE;
+      const gh = G.players[giver].hand;
+      const th = G.players[taker].hand;
+      if (!canAfford(gh, o.give) || !canAfford(th, o.want)) return INVALID_MOVE;
+      for (const r of RESOURCES) {
+        gh[r] += o.want[r] - o.give[r];
+        th[r] += o.give[r] - o.want[r];
+      }
+      G.stats[giver].trades += 1;
+      G.stats[taker].trades += 1;
+      log(G, playerID, `B2B Deal: ${nameOf(G, giver)} gives ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
+      fx(G, { type: 'trade', pid: playerID, data: { a: giver, b: taker } });
+      clearOffers(G);
+    },
+
+    cancelOffer: ({ G, playerID }: MoveCtx, offerId: number) => {
+      const o = G.offers.find((x) => x.id === offerId);
+      if (!o || o.from !== playerID) return INVALID_MOVE;
+      G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
+    },
+
+    endTurn: ({ G, ctx, playerID, events }: MoveCtx) => {
+      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      checkWin(G, playerID);
+      if (G.winner) return;
+      G.stage = 'preroll';
+      G.dice = null;
+      G.rdPlayedThisTurn = false;
+      G.freeFeatures = 0;
+      G.demoDay = false;
+      clearOffers(G);
+      const next = nextInOrder(G, playerID);
+      if (G.order.indexOf(next) === 0) G.turn += 1;
+      events.endTurn({ next });
+    },
+
+    chat: ({ G, playerID }: MoveCtx, text: string) => {
+      const t = String(text || '').trim().slice(0, 140);
+      if (!t) return INVALID_MOVE;
+      log(G, playerID, `${nameOf(G, playerID)}: ${t}`, 'chat');
+    },
+  },
+
+  endIf: ({ G }) => (G.winner ? { winner: G.winner } : undefined),
+
+  playerView: ({ G, playerID }) => {
+    const players: Record<string, PlayerState> = {};
+    for (const [pid, p] of Object.entries(G.players)) {
+      const handCount = handSize(p.hand);
+      if (pid === playerID || G.winner) players[pid] = { ...p, handCount };
+      else players[pid] = { ...p, handCount, hand: emptyHand(), rd: p.rd.map(() => ({ type: 'hidden' as any, bought: 0 })) };
+    }
+    return { ...G, players, deck: G.deck.map(() => 'hidden' as any), diceDeck: [] };
+  },
+};
+
+export { publicValuation };
+
+/** Local games (solo and the simulator) can't pass setupData through the client, so bake it in. */
+export function withSetup(data: SetupData, seed?: string): Game<G, any, SetupData> {
+  return { ...Unicornist, ...(seed ? { seed } : {}), setup: (c, d) => Unicornist.setup!(c, d ?? data) };
+}
