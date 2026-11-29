@@ -33,6 +33,13 @@ server.app.use(async (ctx, next) => {
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
   if (!fs.existsSync(file)) return next();
   ctx.type = types[path.extname(file)] || 'application/octet-stream';
+  if (file.endsWith('index.html')) {
+    // Social crawlers need an absolute preview image URL
+    const proto = ctx.get('x-forwarded-proto') || ctx.protocol;
+    const base = `${proto}://${ctx.host}`;
+    ctx.body = fs.readFileSync(file, 'utf8').replace('content="og.png"', `content="${base}/og.png"`).replace('<head>', `<head>\n    <meta property="og:url" content="${base}/" />`);
+    return;
+  }
   if (file.includes(`${path.sep}assets${path.sep}`)) ctx.set('Cache-Control', 'public, max-age=31536000, immutable');
   ctx.body = fs.createReadStream(file);
 });

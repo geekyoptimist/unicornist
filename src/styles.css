@@ -1239,6 +1239,15 @@ button {
   .build-left {
     display: none;
   }
+  .build .cost {
+    justify-content: center;
+    gap: 2px;
+  }
+  .build .chip-s {
+    font-size: 9.5px;
+    padding: 1px 3px 1px 2px;
+    border-width: 1px;
+  }
   .trade-btn {
     padding: 4px;
     font-size: 13px;
@@ -1253,4 +1262,12 @@ button {
     width: 34px;
     height: 34px;
   }
+}
+
+.intro {
+  padding-left: 18px;
+  margin: 6px 0 16px;
+  display: grid;
+  gap: 8px;
+  line-height: 1.4;
 }

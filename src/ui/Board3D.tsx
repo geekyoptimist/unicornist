@@ -524,13 +524,21 @@ function FloaterSprite({ f, onDone }: { f: Floater; onDone: () => void }) {
 
 function CameraRig() {
   const { camera, size } = useThree();
+  const controls = useThree((s) => s.controls) as any;
   useEffect(() => {
     const aspect = size.width / size.height;
-    const dist = aspect < 0.8 ? (10.5 / Math.max(aspect, 0.42)) : aspect < 1.2 ? 15 : 13.6;
-    camera.position.set(0, dist * 0.86, dist * 0.52);
-    camera.lookAt(0, 0, 0.6);
+    const portrait = aspect < 0.8;
+    const dist = portrait ? 12.8 / Math.max(aspect, 0.42) : aspect < 1.2 ? 15 : 13.6;
+    // On phones the dock covers the lower part of the screen, so aim below the centre to lift the board up.
+    const tz = portrait ? 2.6 : 0.6;
+    camera.position.set(0, dist * 0.88, dist * 0.48 + tz);
+    camera.lookAt(0, 0, tz);
     camera.updateProjectionMatrix();
-  }, [size.width, size.height, camera]);
+    if (controls?.target) {
+      controls.target.set(0, 0, tz);
+      controls.update();
+    }
+  }, [size.width, size.height, camera, controls]);
   return null;
 }
 
@@ -601,7 +609,7 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
   return (
     <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true, preserveDrawingBuffer: true }}>
       <color attach="background" args={['#E4DAFF']} />
-      <fog attach="fog" args={['#E4DAFF', 18, 34]} />
+      <fog attach="fog" args={['#E4DAFF', 32, 60]} />
       <CameraRig />
       <ambientLight intensity={0.75} />
       <hemisphereLight args={['#FFF4E8', '#9C88FF', 0.55]} />
@@ -688,8 +696,7 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
         minPolarAngle={0.25}
         maxPolarAngle={1.05}
         minDistance={7}
-        maxDistance={30}
-        target={[0, 0, 0.6]}
+        maxDistance={40}
         enableDamping
         dampingFactor={0.12}
         autoRotate={autoRotate}

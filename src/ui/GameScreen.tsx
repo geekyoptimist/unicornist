@@ -93,6 +93,21 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
   const [banner, setBanner] = useState<{ text: string; key: number; kind: string } | null>(null);
   const [logOpen, setLogOpen] = useState(!isTouch);
+  const [intro, setIntro] = useState(() => {
+    try {
+      return !spectator && G.stage.startsWith('setup') && localStorage.getItem('uni-intro') !== '1';
+    } catch {
+      return !spectator && G.stage.startsWith('setup');
+    }
+  });
+  const closeIntro = () => {
+    setIntro(false);
+    try {
+      localStorage.setItem('uni-intro', '1');
+    } catch {
+      /* ignore */
+    }
+  };
   const seen = useRef(G.fxSeq);
   const startRef = useRef<number>(Date.now());
 
@@ -217,14 +232,17 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   }, [props.turnSeconds]);
   const timeLeft = props.turnSeconds ? Math.max(0, props.turnSeconds - Math.floor((now - turnStart.current) / 1000)) : null;
   const autoMem = useRef(newMemory());
+  const autoLast = useRef(0);
   useEffect(() => {
     const mustDiscard = !spectator && G.stage === 'discard' && !!G.discardPending[me];
     if (timeLeft !== 0 || !(isMyTurn || mustDiscard)) return;
+    if (Date.now() - autoLast.current < 1200) return;
+    autoLast.current = Date.now();
     // Out of time: autopilot finishes the turn (or the discard) for you
     const a = botStep(G, ctx, me, autoMem.current);
     if (a && a.move !== 'offerTrade') (moves as any)[a.move](...a.args);
     else if (G.stage === 'main') moves.endTurn();
-  }, [timeLeft, G, isMyTurn, spectator]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [timeLeft, now, G, isMyTurn, spectator]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Escape cancels build mode
   useEffect(() => {
@@ -597,6 +615,27 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
       )}
       {tradeOpen && <TradeModal G={G} me={me} onClose={() => setTradeOpen(false)} moves={moves} />}
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
+      {intro && (
+        <Modal title="Welcome, founder" onClose={closeIntro}>
+          <ul className="intro">
+            <li>
+              <b>Win:</b> be first to a <b>$1B valuation</b>. Each Funding is $100M, each Unicorn $200M.
+            </li>
+            <li>
+              <b>Start:</b> place 2 Fundings and 2 Features. Pick spots touching high-odds numbers (more dots) and different colors.
+            </li>
+            <li>
+              <b>Each turn:</b> roll, collect Revenue from Sectors with that number, then trade and build.
+            </li>
+            <li>
+              <b>Watch out:</b> a 7 sends the Hack, which blocks a Sector and steals a card.
+            </li>
+          </ul>
+          <button className="btn primary big wide" onClick={closeIntro}>
+            Let's build
+          </button>
+        </Modal>
+      )}
       {ctx.gameover && <GameOver G={G} me={me} minutes={elapsedMin} onExit={onExit} />}
     </div>
   );
