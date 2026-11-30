@@ -285,6 +285,17 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
   return <OnlineGame matchID={matchID} creds={creds} onExit={onExit} />;
 }
 
+// One bot runner per room, owned by the host's tab: started from the lobby or after a refresh, stopped on leaving.
+const roomBots: Record<string, () => void> = {};
+function startRoomBots(matchID: string, seats: { playerID: string; credentials: string }[], numPlayers: number) {
+  stopRoomBots(matchID);
+  roomBots[matchID] = startBots({ game: Unicornist, multiplayer: SocketIO({ server: SERVER }), matchID, numPlayers, seats });
+}
+function stopRoomBots(matchID: string) {
+  roomBots[matchID]?.();
+  delete roomBots[matchID];
+}
+
 function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCreds; onExit: () => void }) {
   const ClientC = useMemo(
     () =>
@@ -297,12 +308,13 @@ function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCr
       }) as any,
     [],
   );
-  // Host runs bots for bot seats (restored after a refresh)
+  // Host runs bots for bot seats (restored after a refresh), and stops them on leaving the room
   useEffect(() => {
-    if (creds.playerID !== '0') return;
-    const bots = store<{ playerID: string; credentials: string }[]>(`uni-bots-${matchID}`);
-    if (!bots?.length) return;
-    return startBots({ game: Unicornist, multiplayer: SocketIO({ server: SERVER }), matchID, numPlayers: 4, seats: bots });
+    if (creds.playerID === '0') {
+      const bots = store<{ playerID: string; credentials: string }[]>(`uni-bots-${matchID}`);
+      if (bots?.length) startRoomBots(matchID, bots, store<number>(`uni-size-${matchID}`) || 4);
+    }
+    return () => stopRoomBots(matchID);
   }, [matchID, creds.playerID]);
   const invite = `${location.origin}${location.pathname}#/room/${matchID}`;
   return <ClientC matchID={matchID} playerID={creds.playerID} credentials={creds.credentials} onExit={onExit} online inviteUrl={invite} turnSeconds={Number(new URLSearchParams(location.search).get('turn')) || 90} />;
@@ -337,8 +349,9 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
       }
     }
     store(`uni-bots-${matchID}`, botCreds);
+    store(`uni-size-${matchID}`, seats.length);
     moves.startGame(config, Date.now());
-    if (botCreds.length) startBots({ game: Unicornist, multiplayer: SocketIO({ server: SERVER }), matchID, numPlayers: seats.length, seats: botCreds });
+    if (botCreds.length && matchID) startRoomBots(matchID, botCreds, seats.length);
   };
 
   return (

@@ -11,7 +11,7 @@ export interface Persona {
   rdBias: number; // how much it likes R&D cards
   tradeEagerness: number; // 0..1, how often it sends B2B offers
   hackAggression: number; // 0..1, how eagerly it plays Hackers
-  generosity: number; // how lopsided an offer it will accept (lower = stingier)
+  generosity: number; // 0.75..1: how lopsided an offer it will accept (lower = stingier)
   lines: Record<LineKey, string[]>;
 }
 

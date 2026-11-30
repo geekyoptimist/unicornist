@@ -607,7 +607,7 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
   const ePick = pick?.kind === 'edge' ? pick : null;
 
   return (
-    <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true, preserveDrawingBuffer: true }}>
+    <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true }}>
       <color attach="background" args={['#E4DAFF']} />
       <fog attach="fog" args={['#E4DAFF', 32, 60]} />
       <CameraRig />

@@ -4,6 +4,12 @@ import { valuation } from '../game/rules';
 import { PLAYER_COLORS, money, INK } from './theme';
 import { PERSONA_BY_ID } from '../bots/founders';
 
+/** "A", "A and B", "A, B and C" */
+export function listNames(names: string[]) {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 export const SITE_URL = (import.meta as any).env?.VITE_SITE_URL || (typeof location !== 'undefined' && location.protocol.startsWith('http') ? location.origin + location.pathname : 'https://unicornist.app');
 
 function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: number) {
@@ -45,7 +51,7 @@ function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: number) 
   g.fillStyle = INK;
   g.font = '600 40px "Bricolage Grotesque", system-ui, sans-serif';
   const rivals = G.order.filter((p) => p !== me).map((p) => G.players[p].name);
-  g.fillText(iWon ? `in ${minutes} min, beating ${rivals.join(', ')}` : `I reached ${money(valuation(G, me))} in ${minutes} min`, 64, 432, 1080);
+  g.fillText(iWon ? `in ${minutes} min, beating ${listNames(rivals)}` : `I reached ${money(valuation(G, me))} in ${minutes} min`, 64, 432, 1080);
   // standings
   const order = G.order.slice().sort((a, b) => valuation(G, b) - valuation(G, a));
   order.forEach((pid, i) => {
@@ -87,9 +93,9 @@ export function GameOver({ G, me, minutes, onExit }: { G: G; me: string; minutes
   }, [show]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const beaten = G.order.filter((p) => p !== me).map((p) => G.players[p]);
-  const botNames = beaten.filter((p) => p.isBot).map((p) => p.name);
+  const rivalNames = beaten.map((p) => p.name);
   const text = useMemo(() => {
-    if (iWon) return `I IPO'd at ${money(valuation(G, me))} in ${minutes} min on Unicornist${botNames.length ? `, beating ${botNames.join(' and ')}` : ''}. Think you can build a unicorn faster?`;
+    if (iWon) return `I IPO'd at ${money(valuation(G, me))} in ${minutes} min on Unicornist${rivalNames.length ? `, beating ${listNames(rivalNames)}` : ''}. Think you can build a unicorn faster?`;
     return `${winner.name} beat me to IPO on Unicornist. I got to ${money(valuation(G, me))}. Rematch?`;
   }, [iWon]); // eslint-disable-line react-hooks/exhaustive-deps
   const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(SITE_URL)}`;
@@ -107,7 +113,7 @@ export function GameOver({ G, me, minutes, onExit }: { G: G; me: string; minutes
           <div className="modal wide gameover" role="dialog" aria-label="Game over">
             <h2 className="go-title">{iWon ? 'You IPO! 🦄' : `${winner.name} IPOs`}</h2>
             <p className="go-sub">
-              {iWon ? `$1B valuation in ${minutes} minutes.` : winnerPersona ? `"${winnerPersona.lines.win[0]}"` : `They reached $1B first.`}
+              {iWon ? `${money(valuation(G, me))} valuation in ${minutes} minutes.` : winnerPersona ? `"${winnerPersona.lines.win[0]}"` : `They reached ${money(valuation(G, G.winner!))} first.`}
             </p>
             <canvas ref={ref} className="share-canvas" />
             <div className="go-actions">

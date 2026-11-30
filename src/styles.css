@@ -539,6 +539,22 @@ button {
   font-weight: 800;
   margin-bottom: 6px;
 }
+.offer-clock {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--pc, var(--ink));
+  margin: -2px 0 8px;
+  transform-origin: left center;
+  animation: offer-clock linear forwards;
+}
+@keyframes offer-clock {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
 .offer-body {
   display: grid;
   grid-template-columns: auto 1fr;

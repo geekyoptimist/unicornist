@@ -124,6 +124,9 @@ export type Stage =
   | 'main'
   | 'over';
 
+/** How long a human gets to answer a bot's term sheet before the bot withdraws it. */
+export const OFFER_WINDOW_MS = 12000;
+
 export interface Offer {
   id: number;
   from: string;
@@ -209,8 +212,8 @@ export const handSize = (h: Hand) => RESOURCES.reduce((s, r) => s + h[r], 0);
 export const COSTS = {
   feature: { cash: 0, code: 1, talent: 1, users: 0, ip: 0 } as Hand,
   funding: { cash: 1, code: 1, talent: 1, users: 1, ip: 0 } as Hand,
-  unicorn: { cash: 3, code: 0, talent: 0, users: 0, ip: 2 } as Hand,
-  rd: { cash: 0, code: 0, talent: 1, users: 1, ip: 1 } as Hand,
+  unicorn: { cash: 2, code: 0, talent: 0, users: 0, ip: 3 } as Hand,
+  rd: { cash: 1, code: 0, talent: 0, users: 1, ip: 1 } as Hand,
 };
 
 export type BuildKind = keyof typeof COSTS;

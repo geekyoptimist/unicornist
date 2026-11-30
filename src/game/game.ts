@@ -7,6 +7,8 @@ import {
   featureEdgeLegal,
   hackTargets,
   legalFundings,
+  legalFeatures,
+  pivotLegal,
   legalUnicorns,
   pay,
   publicValuation,
@@ -545,8 +547,9 @@ export const Unicornist: Game<G, any, SetupData> = {
           log(G, playerID, `${p.name} launches a Hostile Takeover and takes ${total} ${RESOURCE_LABEL[r]}.`, 'rd');
         } else if (type === 'hackathon') {
           const remaining = p.piecesLeft.feature;
+          if (remaining < 1 || legalFeatures(G, playerID).length < 1) return INVALID_MOVE;
           G.freeFeatures = Math.min(2, remaining);
-          log(G, playerID, `${p.name} runs a Hackathon: 2 free Features.`, 'rd');
+          log(G, playerID, `${p.name} runs a Hackathon: ${G.freeFeatures} free Feature${G.freeFeatures === 1 ? '' : 's'}.`, 'rd');
         } else if (type === 'demoday') {
           G.demoDay = true;
           log(G, playerID, `${p.name} nails Demo Day: Open Market trades are 2 for 1 this turn.`, 'rd');
@@ -556,19 +559,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           const ha = G.board.hexes[a];
           const hb = G.board.hexes[b];
           if (!ha || !hb || a === b || ha.demand == null || hb.demand == null) return INVALID_MOVE;
-          const touches = (h: typeof ha) => h.vertices.some((v) => G.buildings[v]?.owner === playerID);
-          if (!touches(ha) || !touches(hb)) return INVALID_MOVE;
-          // 6-and-8 rule still applies after the swap
-          const nd = G.board.hexes.map((h) => (h.id === a ? hb.demand : h.id === b ? ha.demand : h.demand));
-          const hot = (n: number | null) => n === 6 || n === 8;
-          for (const h of G.board.hexes) {
-            if (!hot(nd[h.id])) continue;
-            for (const v of h.vertices) {
-              for (const h2 of G.board.vertices[v].hexes) {
-                if (h2 !== h.id && hot(nd[h2])) return INVALID_MOVE;
-              }
-            }
-          }
+          if (!pivotLegal(G, playerID, a, b)) return INVALID_MOVE;
           const t = ha.demand;
           ha.demand = hb.demand;
           hb.demand = t;
@@ -669,10 +660,13 @@ export const Unicornist: Game<G, any, SetupData> = {
       clearOffers(G);
     },
 
+    /** The sender withdraws a term sheet, or the active player turns down a counter-offer made to them. */
     cancelOffer: ({ G, playerID }: MoveCtx, offerId: number) => {
       const o = G.offers.find((x) => x.id === offerId);
-      if (!o || o.from !== playerID) return INVALID_MOVE;
+      if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
       G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
+      if (o.from === playerID && o.to === 'all') log(G, playerID, `${nameOf(G, playerID)} withdraws the term sheet.`, 'trade');
+      else if (o.to === playerID) log(G, playerID, `${nameOf(G, playerID)} declines ${nameOf(G, o.from)}'s counter.`, 'trade');
     },
 
     endTurn: ({ G, ctx, playerID, events }: MoveCtx) => {
