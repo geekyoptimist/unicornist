@@ -3,8 +3,9 @@ import { OrbitControls } from '@react-three/drei';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { pips } from '../game/board';
-import type { FxEvent, G, Hex, Resource } from '../game/types';
-import { PLAYER_COLORS, RES_ICON, SECTOR_COLOR, SECTOR_TOP, INK } from './theme';
+import type { FxEvent, G, Hex, Resource, SectorType } from '../game/types';
+import { PLAYER_COLORS, SECTOR_COLOR, SECTOR_DARK, SECTOR_TOP, INK } from './theme';
+import { iconDataUrl } from './icons';
 
 export type Pick =
   | { kind: 'vertex'; ids: number[]; onPick: (id: number) => void; style?: 'funding' | 'unicorn' }
@@ -31,7 +32,7 @@ function tokenTexture(n: number): THREE.Texture {
   g.strokeStyle = INK;
   g.stroke();
   const hot = n === 6 || n === 8;
-  g.fillStyle = hot ? '#E8363F' : INK;
+  g.fillStyle = hot ? '#D7263D' : INK;
   g.font = `800 ${hot ? 128 : 116}px "Bricolage Grotesque", system-ui, sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
@@ -80,27 +81,51 @@ function labelTexture(text: string, sub: string, bg: string, fg = INK): THREE.Te
   return t;
 }
 
-function emojiTexture(e: string): THREE.Texture {
-  const key = `emo${e}`;
+/** A resource icon in a white ink-ringed disc, drawn from the same SVG the UI uses. */
+function iconTexture(r: SectorType): THREE.Texture {
+  const key = `ico${r}`;
   if (texCache.has(key)) return texCache.get(key)!;
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#FFFFFF';
-  g.strokeStyle = INK;
-  g.lineWidth = 7;
-  g.beginPath();
-  g.arc(64, 64, 56, 0, Math.PI * 2);
-  g.fill();
-  g.stroke();
-  g.font = '64px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(e, 64, 70);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  const disc = () => {
+    g.clearRect(0, 0, 128, 128);
+    g.fillStyle = '#FFFFFF';
+    g.strokeStyle = INK;
+    g.lineWidth = 7;
+    g.beginPath();
+    g.arc(64, 64, 58, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  };
+  disc();
+  const img = new Image();
+  img.onload = () => {
+    disc();
+    g.drawImage(img, 22, 22, 84, 84);
+    t.needsUpdate = true;
+  };
+  img.src = iconDataUrl(r);
   texCache.set(key, t);
   return t;
+}
+
+/** A mesh with a thin ink outline (an inverted hull), so pieces read on every tile colour. */
+function Inked({ children, color, position, rotation, k = 1.14, roughness = 0.4 }: { children: React.ReactElement; color: string; position?: [number, number, number]; rotation?: [number, number, number]; k?: number; roughness?: number }) {
+  return (
+    <group position={position} rotation={rotation}>
+      <mesh castShadow>
+        {children}
+        <meshStandardMaterial color={color} roughness={roughness} />
+      </mesh>
+      <mesh scale={k}>
+        {children}
+        <meshBasicMaterial color={INK} side={THREE.BackSide} />
+      </mesh>
+    </group>
+  );
 }
 
 // ---------- tiles and props ----------
@@ -113,6 +138,17 @@ function seeded(n: number) {
   };
 }
 
+// Where each tile shows its resource icon: a prop-free spot on the outer ring
+const iconAt = (i: number): [number, number] => [Math.cos((i / 6) * Math.PI * 2 + 0.5) * 0.6, Math.sin((i / 6) * Math.PI * 2 + 0.5) * 0.6];
+const ICON_SPOT: Record<SectorType, [number, number]> = {
+  cash: iconAt(3),
+  talent: iconAt(5),
+  ip: iconAt(3),
+  code: iconAt(4),
+  users: iconAt(4),
+  saturated: [0, 0],
+};
+
 const Prop = memo(function Prop({ hex }: { hex: Hex }) {
   const r = seeded(hex.id + 11);
   const spots = [0, 1, 2, 3, 4, 5].map((i) => {
@@ -123,42 +159,46 @@ const Prop = memo(function Prop({ hex }: { hex: Hex }) {
   const c = SECTOR_COLOR[hex.sector];
   switch (hex.sector) {
     case 'cash':
+      // Grain-gold coin stacks
       return (
         <group>
           {pick(0).map(([x, z], i) => {
-            const h = 0.3 + r() * 0.35;
+            const n = 2 + Math.floor(r() * 3);
             return (
-              <group key={i} position={[x, TOP + h / 2, z]}>
-                <mesh castShadow>
-                  <boxGeometry args={[0.2, h, 0.2]} />
-                  <meshStandardMaterial color="#E9FFF2" roughness={0.3} metalness={0.1} />
-                </mesh>
-                <mesh position={[0, h / 2 + 0.02, 0]}>
-                  <boxGeometry args={[0.22, 0.04, 0.22]} />
-                  <meshStandardMaterial color={c} />
-                </mesh>
+              <group key={i} position={[x, TOP, z]}>
+                {Array.from({ length: n }).map((_, k) => (
+                  <mesh key={k} castShadow position={[(k % 2) * 0.015, 0.03 + k * 0.055, 0]}>
+                    <cylinderGeometry args={[0.11, 0.11, 0.05, 14]} />
+                    <meshStandardMaterial color={k % 2 ? '#F6C653' : '#E9A91C'} roughness={0.35} metalness={0.25} />
+                  </mesh>
+                ))}
               </group>
             );
           })}
         </group>
       );
     case 'code':
+      // Stacked code bricks
       return (
         <group>
           {pick(1).map(([x, z], i) => (
             <group key={i} position={[x, TOP, z]} rotation={[0, r() * Math.PI, 0]}>
-              <mesh castShadow position={[0, 0.12, 0]}>
-                <boxGeometry args={[0.16, 0.24, 0.16]} />
-                <meshStandardMaterial color="#1E2A78" roughness={0.5} />
-              </mesh>
-              <mesh position={[0, 0.16, 0.081]}>
-                <planeGeometry args={[0.1, 0.03]} />
-                <meshBasicMaterial color="#7CF5FF" />
-              </mesh>
-              <mesh position={[0, 0.09, 0.081]}>
-                <planeGeometry args={[0.1, 0.03]} />
-                <meshBasicMaterial color="#7CF5FF" />
-              </mesh>
+              {[
+                [-0.07, 0.04, 0],
+                [0.07, 0.04, 0],
+                [0, 0.12, 0],
+              ].map(([bx, by, bz], k) => (
+                <group key={k} position={[bx, by, bz]}>
+                  <mesh castShadow>
+                    <boxGeometry args={[0.13, 0.08, 0.1]} />
+                    <meshStandardMaterial color={k === 2 ? '#B84A33' : '#A8442F'} roughness={0.8} />
+                  </mesh>
+                  <mesh position={[0, 0, 0.051]}>
+                    <planeGeometry args={[0.07, 0.018]} />
+                    <meshBasicMaterial color="#FFE1D6" />
+                  </mesh>
+                </group>
+              ))}
             </group>
           ))}
         </group>
@@ -203,16 +243,16 @@ const Prop = memo(function Prop({ hex }: { hex: Hex }) {
           {pick(0).map(([x, z], i) => (
             <group key={i} position={[x, TOP, z]}>
               <mesh castShadow position={[0, 0.09, 0]}>
-                <coneGeometry args={[0.12, 0.18, 7]} />
-                <meshStandardMaterial color="#E9E2FF" roughness={0.2} />
+                <coneGeometry args={[0.13, 0.2, 5]} />
+                <meshStandardMaterial color="#6F7F8C" roughness={0.7} flatShading />
               </mesh>
               <mesh castShadow position={[0, 0.22, 0]}>
-                <cylinderGeometry args={[0.035, 0.035, 0.1, 6]} />
-                <meshStandardMaterial color="#E9E2FF" />
+                <octahedronGeometry args={[0.07, 0]} />
+                <meshStandardMaterial color="#DCE3E8" emissive="#FFD84D" emissiveIntensity={0.35} roughness={0.2} flatShading />
               </mesh>
               <mesh position={[0, 0.06, 0]}>
-                <coneGeometry args={[0.09, 0.1, 7]} />
-                <meshStandardMaterial color="#C6FF4D" emissive="#9BE01E" emissiveIntensity={0.4} />
+                <coneGeometry args={[0.09, 0.1, 5]} />
+                <meshStandardMaterial color="#5D6D7A" roughness={0.8} flatShading />
               </mesh>
             </group>
           ))}
@@ -279,13 +319,16 @@ function Tile({ hex, pickable, selected, onPick, hacked }: { hex: Hex; pickable:
           }}
         >
           <cylinderGeometry args={[0.97, 1, TILE_H, 6]} />
-          <meshStandardMaterial color={SECTOR_COLOR[hex.sector]} roughness={0.85} />
+          <meshStandardMaterial color={SECTOR_DARK[hex.sector]} roughness={0.85} />
         </mesh>
         <mesh receiveShadow position={[0, TILE_H + 0.001, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
           <circleGeometry args={[0.92, 6]} />
           <meshStandardMaterial color={selected ? '#FFF27A' : top} roughness={0.9} />
         </mesh>
         <Prop hex={hex} />
+        <sprite position={[ICON_SPOT[hex.sector][0], TOP + 0.24, ICON_SPOT[hex.sector][1]]} scale={[0.42, 0.42, 1]}>
+          <spriteMaterial map={iconTexture(hex.sector)} depthWrite={false} />
+        </sprite>
         {hex.demand != null && (
           <group position={[0, TOP, 0]}>
             <mesh position={[0, 0.025, 0]} castShadow>
@@ -349,14 +392,12 @@ function DropIn({ children, position, delay = 0 }: { children: React.ReactNode; 
 function FundingPiece({ color }: { color: string }) {
   return (
     <group>
-      <mesh castShadow position={[0, 0.1, 0]}>
+      <Inked color={color} position={[0, 0.1, 0]}>
         <boxGeometry args={[0.24, 0.2, 0.24]} />
-        <meshStandardMaterial color={color} roughness={0.4} />
-      </mesh>
-      <mesh castShadow position={[0, 0.27, 0]} rotation={[0, Math.PI / 4, 0]}>
+      </Inked>
+      <Inked color={color} position={[0, 0.27, 0]} rotation={[0, Math.PI / 4, 0]} k={1.12}>
         <coneGeometry args={[0.2, 0.16, 4]} />
-        <meshStandardMaterial color={color} roughness={0.4} />
-      </mesh>
+      </Inked>
       <mesh position={[0, 0.1, 0.121]}>
         <planeGeometry args={[0.07, 0.1]} />
         <meshBasicMaterial color={INK} />
@@ -372,14 +413,12 @@ function UnicornPiece({ color }: { color: string }) {
   });
   return (
     <group>
-      <mesh castShadow position={[0, 0.12, 0]}>
+      <Inked color={color} position={[0, 0.12, 0]} k={1.1}>
         <boxGeometry args={[0.32, 0.24, 0.32]} />
-        <meshStandardMaterial color={color} roughness={0.35} />
-      </mesh>
-      <mesh castShadow position={[0, 0.36, 0]}>
+      </Inked>
+      <Inked color={color} position={[0, 0.36, 0]}>
         <boxGeometry args={[0.2, 0.26, 0.2]} />
-        <meshStandardMaterial color={color} roughness={0.35} />
-      </mesh>
+      </Inked>
       <mesh ref={horn} castShadow position={[0, 0.6, 0]}>
         <coneGeometry args={[0.07, 0.24, 6]} />
         <meshStandardMaterial color="#FFD84D" emissive="#FF5FA2" emissiveIntensity={0.25} metalness={0.4} roughness={0.2} flatShading />
@@ -390,10 +429,16 @@ function UnicornPiece({ color }: { color: string }) {
 
 function FeaturePiece({ color, len, angle }: { color: string; len: number; angle: number }) {
   return (
-    <mesh castShadow rotation={[0, angle, 0]} position={[0, 0.05, 0]}>
-      <boxGeometry args={[len, 0.09, 0.1]} />
-      <meshStandardMaterial color={color} roughness={0.45} />
-    </mesh>
+    <group rotation={[0, angle, 0]} position={[0, 0.05, 0]}>
+      <mesh castShadow>
+        <boxGeometry args={[len, 0.09, 0.1]} />
+        <meshStandardMaterial color={color} roughness={0.45} />
+      </mesh>
+      <mesh>
+        <boxGeometry args={[len + 0.03, 0.12, 0.14]} />
+        <meshBasicMaterial color={INK} side={THREE.BackSide} />
+      </mesh>
+    </group>
   );
 }
 
@@ -428,13 +473,13 @@ function TheHack({ hex }: { hex: Hex }) {
 // ---------- pick markers ----------
 
 function VertexMarker({ x, z, onPick, kind }: { x: number; z: number; onPick: () => void; kind?: 'funding' | 'unicorn' }) {
-  const ref = useRef<THREE.Mesh>(null);
+  const ref = useRef<THREE.Group>(null);
   const [hover, setHover] = useState(false);
   useFrame(({ clock }) => {
-    if (ref.current) ref.current.scale.setScalar((hover ? 1.35 : 1) * (1 + Math.sin(clock.elapsedTime * 5) * 0.12));
+    if (ref.current) ref.current.scale.setScalar((hover ? 1.3 : 1) * (1 + Math.sin(clock.elapsedTime * 5) * 0.12));
   });
   return (
-    <mesh
+    <group
       ref={ref}
       position={[x, TOP + (kind === 'unicorn' ? 0.75 : 0.16), z]}
       onPointerOver={(e) => {
@@ -451,20 +496,31 @@ function VertexMarker({ x, z, onPick, kind }: { x: number; z: number; onPick: ()
         onPick();
       }}
     >
-      <sphereGeometry args={[0.13, 16, 12]} />
-      <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} transparent opacity={0.95} />
-    </mesh>
+      {/* Big, high-contrast target: white core with a thick ink ring */}
+      <mesh>
+        <sphereGeometry args={[0.11, 16, 12]} />
+        <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.12, 0.18, 32]} />
+        <meshBasicMaterial color={INK} side={THREE.DoubleSide} />
+      </mesh>
+      {/* Larger invisible hit area for fingers */}
+      <mesh visible={false}>
+        <sphereGeometry args={[0.3, 8, 6]} />
+      </mesh>
+    </group>
   );
 }
 
 function EdgeMarker({ x, z, angle, len, onPick }: { x: number; z: number; angle: number; len: number; onPick: () => void }) {
   const [hover, setHover] = useState(false);
-  const ref = useRef<THREE.Mesh>(null);
+  const ref = useRef<THREE.Group>(null);
   useFrame(({ clock }) => {
-    if (ref.current) (ref.current.material as THREE.MeshBasicMaterial).opacity = hover ? 1 : 0.55 + Math.sin(clock.elapsedTime * 5) * 0.25;
+    if (ref.current) ref.current.scale.y = ref.current.scale.z = hover ? 1.3 : 1 + Math.sin(clock.elapsedTime * 5) * 0.15;
   });
   return (
-    <mesh
+    <group
       ref={ref}
       position={[x, TOP + 0.08, z]}
       rotation={[0, angle, 0]}
@@ -482,9 +538,15 @@ function EdgeMarker({ x, z, angle, len, onPick }: { x: number; z: number; angle:
         onPick();
       }}
     >
-      <boxGeometry args={[len * 0.7, 0.1, hover ? 0.2 : 0.16]} />
-      <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} transparent opacity={0.8} />
-    </mesh>
+      <mesh>
+        <boxGeometry args={[len * 0.66, 0.12, 0.17]} />
+        <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} />
+      </mesh>
+      <mesh>
+        <boxGeometry args={[len * 0.66 + 0.06, 0.15, 0.25]} />
+        <meshBasicMaterial color={INK} side={THREE.BackSide} />
+      </mesh>
+    </group>
   );
 }
 
@@ -515,7 +577,7 @@ function FloaterSprite({ f, onDone }: { f: Floater; onDone: () => void }) {
   });
   return (
     <sprite ref={ref} position={[f.x, TOP + 0.5, f.z]}>
-      <spriteMaterial map={emojiTexture(RES_ICON[f.res])} transparent opacity={0} depthWrite={false} />
+      <spriteMaterial map={iconTexture(f.res)} transparent opacity={0} depthWrite={false} />
     </sprite>
   );
 }
@@ -553,9 +615,14 @@ function Ocean() {
         <circleGeometry args={[30, 64]} />
         <meshStandardMaterial color="#CBB9FF" roughness={1} />
       </mesh>
+      {/* Water ring with a sandy coast; the Accelerators sit out on the water */}
+      <mesh receiveShadow position={[0, -0.03, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
+        <circleGeometry args={[6.1, 6]} />
+        <meshStandardMaterial color="#3A8FC9" roughness={0.6} />
+      </mesh>
       <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-        <circleGeometry args={[5.75, 6]} />
-        <meshStandardMaterial color="#F6E7C8" roughness={1} />
+        <circleGeometry args={[4.75, 6]} />
+        <meshStandardMaterial color="#F1DFA8" roughness={1} />
       </mesh>
     </group>
   );

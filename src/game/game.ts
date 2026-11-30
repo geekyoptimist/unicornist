@@ -30,6 +30,7 @@ import {
   RDType,
   RD_LABEL,
   RESOURCES,
+  SECTOR_LABEL,
   RESOURCE_LABEL,
   Resource,
   emptyHand,
@@ -142,7 +143,8 @@ function afterChainChange(G: G) {
   }
 }
 
-function produce(G: G, roll: number) {
+/** Pays Revenue for a roll and returns the summary for the roll's log line. */
+function produce(G: G, roll: number, notes: [string, LogEntry['kind']][]): string {
   const demand: Record<Resource, Record<string, number>> = {
     cash: {},
     code: {},
@@ -167,7 +169,7 @@ function produce(G: G, roll: number) {
     if (total === 0) continue;
     const owners = Object.keys(demand[r]);
     if (total > G.bank[r] && owners.length > 1) {
-      log(G, null, `The bank is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`);
+      notes.push([`The bank is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`, 'info']);
       continue;
     }
     for (const pid of owners) {
@@ -179,12 +181,10 @@ function produce(G: G, roll: number) {
     }
   }
   const blocked = G.board.hexes.find((h) => h.id === G.hack && h.demand === roll);
-  if (blocked) log(G, null, `The Hack blocks the ${roll} on ${blocked.sector === 'saturated' ? 'the Saturated Market' : 'a Sector'}.`, 'hack');
-  const pids = Object.keys(gains);
-  if (pids.length) {
-    log(G, null, pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join('; '), 'roll');
-  } else if (!blocked) log(G, null, `No Revenue on ${roll}.`, 'roll');
+  if (blocked) notes.push([`The Hack blocks the ${roll} on the ${SECTOR_LABEL[blocked.sector]} tile.`, 'hack']);
   fx(G, { type: 'revenue', data: { roll, hits: hexHits.filter((h) => gains[h.pid]), gains } });
+  const pids = G.order.filter((p) => gains[p]);
+  return pids.length ? pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join(' · ') : 'nobody collects';
 }
 
 function startHackMove(G: G, returnStage: G['stage']) {
@@ -398,12 +398,16 @@ export const Unicornist: Game<G, any, SetupData> = {
         const d = rollDice(G, random);
         G.dice = d;
         const total = d[0] + d[1];
-        log(G, playerID, `${nameOf(G, playerID)} rolls ${total}.`, 'roll');
         fx(G, { type: 'roll', pid: playerID, data: { dice: d, total } });
         if (total === 7) {
+          log(G, playerID, `🎲 ${nameOf(G, playerID)} rolls 7: Burn Rate and the Hack.`, 'roll');
           enterDiscardOrHack(G);
         } else {
-          produce(G, total);
+          const notes: [string, LogEntry['kind']][] = [];
+          const summary = produce(G, total, notes);
+          // One grouped line per roll, then any Hack or bank notes it caused
+          log(G, playerID, `🎲 ${nameOf(G, playerID)} rolls ${total} → ${summary}`, 'roll');
+          notes.forEach(([t, k]) => log(G, null, t, k));
           G.stage = 'main';
         }
       },
@@ -429,7 +433,7 @@ export const Unicornist: Game<G, any, SetupData> = {
         G.hack = hexId;
         fx(G, { type: 'hack', pid: playerID, data: { hex: hexId } });
         const hex = G.board.hexes[hexId];
-        log(G, playerID, `${nameOf(G, playerID)} sends the Hack to ${hex.demand ? `the ${hex.demand}` : 'the Saturated Market'}.`, 'hack');
+        log(G, playerID, `${nameOf(G, playerID)} sends the Hack to ${hex.demand ? `the ${hex.demand} on the ${SECTOR_LABEL[hex.sector]} tile` : 'the Empty tile'}.`, 'hack');
         const cands = stealCandidates(G, playerID, hexId);
         if (cands.length === 0) {
           G.stage = G.hackReturnStage;

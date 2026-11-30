@@ -10,6 +10,7 @@ import { GameScreen, ExtraProps } from './ui/GameScreen';
 import { Board3D } from './ui/Board3D';
 import { PERSONAS, PERSONA_BY_ID } from './bots/founders';
 import { startBots } from './bots/runner';
+import { getSpeed } from './ui/prefs';
 import { RulesModal } from './ui/Rules';
 import { PLAYER_COLORS } from './ui/theme';
 import { sfx } from './ui/sound';
@@ -194,11 +195,11 @@ function SoloGame({ seats, onExit, demo }: { seats: SeatConfig[]; onExit: () => 
     const game = withSetup({ seats });
     const ClientC = Client({ game, board: UniBoard as any, multiplayer: mp, numPlayers: seats.length, debug: false, loading: Loading }) as any;
     const bots = seats.map((s, i) => ({ s, i })).filter((x) => x.s.isBot).map((x) => ({ playerID: String(x.i) }));
-    const stop = startBots({ game, multiplayer: mp, numPlayers: seats.length, seats: bots, speed: demo ? () => DEMO_SPEED : undefined });
+    const stop = startBots({ game, multiplayer: mp, numPlayers: seats.length, seats: bots, speed: demo ? () => DEMO_SPEED : getSpeed });
     return { ClientC, stop };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stop(), [stop]);
-  return demo ? <ClientC onExit={onExit} /> : <ClientC playerID="0" onExit={onExit} />;
+  return demo ? <ClientC onExit={onExit} /> : <ClientC playerID="0" onExit={onExit} solo />;
 }
 
 function Loading() {

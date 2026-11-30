@@ -25,7 +25,7 @@ function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: number) 
   g.fillRect(0, 0, W, H);
   // hex pattern
   g.globalAlpha = 0.18;
-  const cols = ['#2FBF71', '#3D5AFE', '#FFB627', '#FF5FA2', '#8B5CF6'];
+  const cols = ['#C8553D', '#2E7D32', '#9CCC4A', '#F2B830', '#8A9BA8'];
   for (let i = 0; i < 9; i++) {
     const x = 860 + (i % 3) * 110 + (Math.floor(i / 3) % 2) * 55;
     const y = 90 + Math.floor(i / 3) * 95;
@@ -105,7 +105,7 @@ export function GameOver({ G, me, minutes, onExit }: { G: G; me: string; minutes
     <>
       <div className="confetti" aria-hidden>
         {Array.from({ length: 40 }).map((_, i) => (
-          <i key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 10) * 0.12}s`, background: ['#2FBF71', '#3D5AFE', '#FFB627', '#FF5FA2', '#8B5CF6'][i % 5] }} />
+          <i key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 10) * 0.12}s`, background: ['#C8553D', '#2E7D32', '#9CCC4A', '#F2B830', '#8A9BA8'][i % 5] }} />
         ))}
       </div>
       {show && (
