@@ -21,6 +21,7 @@ import {
   G,
   Hand,
   OFFER_WINDOW_MS,
+  Offer,
   RDType,
   RD_LABEL,
   RD_TEXT,
@@ -46,6 +47,7 @@ export interface ExtraProps {
   inviteUrl?: string;
   turnSeconds?: number;
   solo?: boolean;
+  onGameOver?: () => void;
 }
 
 type Mode = null | 'feature' | 'funding' | 'unicorn' | 'pivot';
@@ -95,6 +97,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   const [mode, setMode] = useState<Mode>(null);
   const [pivotSel, setPivotSel] = useState<number[]>([]);
   const [tradeOpen, setTradeOpen] = useState(false);
+  const [counterFor, setCounterFor] = useState<Offer | null>(null);
+  const [chatText, setChatText] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [rdPick, setRdPick] = useState<RDType | null>(null);
@@ -125,6 +129,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   if (ctx.gameover && endRef.current == null) {
     endRef.current = Date.now();
     if (!spectator) countGamePlayed();
+    props.onGameOver?.();
   }
 
   useEffect(() => {
@@ -386,6 +391,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
 
   const incoming = G.offers.filter((o) => o.from !== me && (o.to === 'all' || o.to === me) && !(o.to === 'all' && o.responses[me]));
   const myOffers = G.offers.filter((o) => o.from === me);
+  const counterLive = counterFor && G.stage === 'main' && G.offers.some((o) => o.id === counterFor.id) ? counterFor : null;
   const counters = G.offers.filter((o) => o.to === me && o.counterTo != null);
 
   const myRdGroups = useMemo(() => {
@@ -501,6 +507,25 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         <button className="log-toggle" onClick={() => setLogOpen(!logOpen)}>
           {logOpen ? 'Hide log' : 'Log'}
         </button>
+        {logOpen && props.online && !spectator && (
+          <form
+            className="chat"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (chatText.trim()) moves.chat(chatText.trim());
+              setChatText('');
+            }}
+          >
+            <div className="chat-quick">
+              {['Need Code?', 'Anyone have IP?', 'Nice move', 'GG'].map((q) => (
+                <button key={q} type="button" className="chip-btn" onClick={() => moves.chat(q)}>
+                  {q}
+                </button>
+              ))}
+            </div>
+            <input value={chatText} maxLength={140} placeholder="Say something…" onChange={(e) => setChatText(e.target.value)} aria-label="Chat message" />
+          </form>
+        )}
         {logOpen && (
           <div className="log-list">
             {G.log
@@ -534,6 +559,11 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   <button className="btn primary" disabled={!canPay} onClick={() => (sfx.click(), moves.respondOffer(o.id, true))}>
                     {canPay ? 'Accept' : "Can't afford"}
                   </button>
+                  {o.to === 'all' && (
+                    <button className="btn" onClick={() => setCounterFor(o)}>
+                      Counter
+                    </button>
+                  )}
                   <button className="btn" onClick={() => moves.respondOffer(o.id, false)}>
                     Decline
                   </button>
@@ -686,12 +716,13 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         />
       )}
       {tradeOpen && <TradeModal G={G} me={me} onClose={() => setTradeOpen(false)} moves={moves} />}
+      {counterLive && <TradeModal G={G} me={me} onClose={() => setCounterFor(null)} moves={moves} counter={counterLive} />}
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
       {intro && (
         <Modal title="Welcome, founder" onClose={closeIntro}>
           <ul className="intro">
             <li>
-              <b>Win:</b> be first to a <b>$1 billion valuation</b>. Each Funding is $100M, each Unicorn $200M.
+              <b>Win:</b> be first to a <b>{G.options.target === 10 ? '$1 billion' : money(G.options.target)} valuation</b>. Each Funding is $100M, each Unicorn $200M.
             </li>
             <li>
               <b>Start:</b> place 2 Fundings and 2 Features. Pick spots touching high-odds numbers (more dots) and different colors.
@@ -724,6 +755,12 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
       {ctx.gameover && <GameOver G={G} me={me} minutes={elapsedMin} onExit={onExit} />}
     </div>
   );
+}
+
+function clampHand(h: Hand, max: Hand): Hand {
+  const o = { ...h };
+  for (const r of RESOURCES) o[r] = Math.min(o[r], max[r]);
+  return o;
 }
 
 function subtract(h: Hand, c: Hand): Hand {
@@ -823,15 +860,16 @@ function ResourcePicker({ type, bank, onPick, onClose }: { type: RDType; bank: H
   );
 }
 
-function TradeModal({ G, me, onClose, moves }: { G: G; me: string; onClose: () => void; moves: any }) {
+function TradeModal({ G, me, onClose, moves, counter }: { G: G; me: string; onClose: () => void; moves: any; counter?: Offer }) {
   const hand = G.players[me].hand;
-  const [give, setGive] = useState<Hand>(emptyHand());
-  const [want, setWant] = useState<Hand>(emptyHand());
+  // A counter starts from the mirror of their offer: you give what they asked for, you want what they offered
+  const [give, setGive] = useState<Hand>(() => (counter ? clampHand(counter.want, hand) : emptyHand()));
+  const [want, setWant] = useState<Hand>(() => (counter ? { ...counter.give } : emptyHand()));
   const [tab, setTab] = useState<'b2b' | 'bank'>('b2b');
   const valid = handSize(give) > 0 && handSize(want) > 0 && RESOURCES.every((r) => !(give[r] > 0 && want[r] > 0));
   return (
-    <Modal title="Trade" onClose={onClose} wide>
-      <div className="tabs">
+    <Modal title={counter ? `Counter ${G.players[counter.from].name}` : 'Trade'} onClose={onClose} wide>
+      <div className="tabs" hidden={!!counter}>
         <button className={`tab ${tab === 'b2b' ? 'on' : ''}`} onClick={() => setTab('b2b')}>
           B2B Deal
         </button>
@@ -841,7 +879,7 @@ function TradeModal({ G, me, onClose, moves }: { G: G; me: string; onClose: () =
       </div>
       {tab === 'b2b' ? (
         <>
-          <p className="muted">Send a term sheet to every founder. You pick who to close with.</p>
+          <p className="muted">{counter ? 'Change the terms and send them back. They decide whether to take it.' : 'Send a term sheet to every founder. You pick who to close with.'}</p>
           <div className="trade-cols">
             <div>
               <h3>You give</h3>
@@ -864,11 +902,12 @@ function TradeModal({ G, me, onClose, moves }: { G: G; me: string; onClose: () =
             className="btn primary big wide"
             disabled={!valid}
             onClick={() => {
-              moves.offerTrade(give, want);
+              if (counter) moves.counterOffer(counter.id, give, want);
+              else moves.offerTrade(give, want);
               onClose();
             }}
           >
-            Send term sheet
+            {counter ? 'Send counter' : 'Send term sheet'}
           </button>
         </>
       ) : (

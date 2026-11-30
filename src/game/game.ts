@@ -637,31 +637,35 @@ export const Unicornist: Game<G, any, SetupData> = {
     },
 
     /** The active player closes a deal: with an accepter of their own offer, or by accepting a counter. */
-    acceptOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, withPid?: string) => {
-      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
-      const o = G.offers.find((x) => x.id === offerId);
-      if (!o) return INVALID_MOVE;
-      let giver: string, taker: string; // giver gives o.give to taker, taker gives o.want to giver
-      if (o.from === playerID) {
-        if (!withPid || o.responses[withPid] !== 'accept') return INVALID_MOVE;
-        giver = playerID;
-        taker = withPid;
-      } else if (o.to === playerID) {
-        giver = o.from;
-        taker = playerID;
-      } else return INVALID_MOVE;
-      const gh = G.players[giver].hand;
-      const th = G.players[taker].hand;
-      if (!canAfford(gh, o.give) || !canAfford(th, o.want)) return INVALID_MOVE;
-      for (const r of RESOURCES) {
-        gh[r] += o.want[r] - o.give[r];
-        th[r] += o.give[r] - o.want[r];
-      }
-      G.stats[giver].trades += 1;
-      G.stats[taker].trades += 1;
-      log(G, playerID, `B2B Deal: ${nameOf(G, giver)} gives ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
-      fx(G, { type: 'trade', pid: playerID, data: { a: giver, b: taker } });
-      clearOffers(G);
+    // Runs on the server only: the client can't see the partner's hand, so its check would always fail.
+    acceptOffer: {
+      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, withPid?: string) => {
+        if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+        const o = G.offers.find((x) => x.id === offerId);
+        if (!o) return INVALID_MOVE;
+        let giver: string, taker: string; // giver gives o.give to taker, taker gives o.want to giver
+        if (o.from === playerID) {
+          if (!withPid || o.responses[withPid] !== 'accept') return INVALID_MOVE;
+          giver = playerID;
+          taker = withPid;
+        } else if (o.to === playerID) {
+          giver = o.from;
+          taker = playerID;
+        } else return INVALID_MOVE;
+        const gh = G.players[giver].hand;
+        const th = G.players[taker].hand;
+        if (!canAfford(gh, o.give) || !canAfford(th, o.want)) return INVALID_MOVE;
+        for (const r of RESOURCES) {
+          gh[r] += o.want[r] - o.give[r];
+          th[r] += o.give[r] - o.want[r];
+        }
+        G.stats[giver].trades += 1;
+        G.stats[taker].trades += 1;
+        log(G, playerID, `B2B Deal: ${nameOf(G, giver)} gives ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
+        fx(G, { type: 'trade', pid: playerID, data: { a: giver, b: taker } });
+        clearOffers(G);
+      },
+      client: false,
     },
 
     /** The sender withdraws a term sheet, or the active player turns down a counter-offer made to them. */

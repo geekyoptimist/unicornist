@@ -113,9 +113,38 @@ export function GameOver({ G, me, minutes, onExit }: { G: G; me: string; minutes
           <div className="modal wide gameover" role="dialog" aria-label="Game over">
             <h2 className="go-title">{iWon ? 'You IPO! 🦄' : `${winner.name} IPOs`}</h2>
             <p className="go-sub">
-              {iWon ? `${money(valuation(G, me))} valuation in ${minutes} minutes.` : winnerPersona ? `"${winnerPersona.lines.win[0]}"` : `They reached ${money(valuation(G, G.winner!))} first.`}
+              {iWon ? `${money(valuation(G, me))} valuation in ${minutes} minute${minutes === 1 ? "" : "s"}.` : winnerPersona ? `"${winnerPersona.lines.win[0]}"` : `They reached ${money(valuation(G, G.winner!))} first.`}
             </p>
             <canvas ref={ref} className="share-canvas" />
+            <table className="go-stats">
+              <thead>
+                <tr>
+                  <th>Founder</th>
+                  <th>Valuation</th>
+                  <th>Built</th>
+                  <th>B2B deals</th>
+                  <th>Got hacked</th>
+                </tr>
+              </thead>
+              <tbody>
+                {G.order
+                  .slice()
+                  .sort((a, b) => valuation(G, b) - valuation(G, a))
+                  .map((pid) => (
+                    <tr key={pid} className={pid === G.winner ? 'win' : ''}>
+                      <td>
+                        <i className="dot" style={{ background: PLAYER_COLORS[G.players[pid].color].hex }} />
+                        {G.players[pid].name}
+                        {pid === me ? ' (you)' : ''}
+                      </td>
+                      <td>{money(valuation(G, pid))}</td>
+                      <td>{G.stats[pid]?.built ?? 0}</td>
+                      <td>{G.stats[pid]?.trades ?? 0}</td>
+                      <td>{G.stats[pid]?.hacked ?? 0}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
             <div className="go-actions">
               <a className="btn primary big" href={intent} target="_blank" rel="noreferrer">
                 Post on X

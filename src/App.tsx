@@ -5,7 +5,7 @@ import { LobbyClient } from 'boardgame.io/client';
 import type { BoardProps } from 'boardgame.io/react';
 import { GAME_NAME, SeatConfig, Unicornist, withSetup } from './game/game';
 import { generateBoard } from './game/board';
-import type { G } from './game/types';
+import type { G, GameOptions } from './game/types';
 import { GameScreen, ExtraProps } from './ui/GameScreen';
 import { Board3D } from './ui/Board3D';
 import { PERSONAS, PERSONA_BY_ID } from './bots/founders';
@@ -44,7 +44,7 @@ function parseRoute(): Route {
 
 export default function App() {
   const [route, setRoute] = useState<Route>(parseRoute());
-  const [solo, setSolo] = useState<{ seats: SeatConfig[]; key: number } | null>(null);
+  const [solo, setSolo] = useState<SoloSave | null>(null);
   useEffect(() => {
     const on = () => setRoute(parseRoute());
     window.addEventListener('hashchange', on);
@@ -52,17 +52,23 @@ export default function App() {
   }, []);
 
   const goHome = () => {
+    if (solo) clearSolo(solo.key);
     setSolo(null);
     if (location.hash) location.hash = '';
     setRoute({ name: 'home' });
   };
 
-  if (solo) return <SoloGame key={solo.key} seats={solo.seats} onExit={goHome} />;
-  if (DEMO) return <SoloGame seats={PERSONAS.slice(0, 4).map((p) => ({ name: p.name, isBot: true, persona: p.id }))} onExit={() => (location.href = location.pathname)} demo />;
+  if (solo) return <SoloGame key={solo.key} save={solo} onExit={goHome} />;
+  if (DEMO) return <SoloGame save={{ seats: PERSONAS.slice(0, 4).map((p) => ({ name: p.name, isBot: true, persona: p.id })), options: {}, key: 0 }} onExit={() => (location.href = location.pathname)} demo />;
   if (route.name === 'room') return <OnlineRoom matchID={route.matchID} onExit={goHome} />;
   return (
     <Home
-      onSolo={(seats) => setSolo({ seats, key: Date.now() })}
+      onSolo={(seats, options) => {
+        const save = { seats, options, key: Date.now() };
+        store('uni-solo', save);
+        setSolo(save);
+      }}
+      onResume={(save) => setSolo(save)}
       onRoom={(id) => {
         location.hash = `#/room/${id}`;
       }}
@@ -86,7 +92,57 @@ function HeroBoard() {
   return <Board3D G={g} pick={null} fx={[]} autoRotate />;
 }
 
-function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (id: string) => void }) {
+// A solo game in progress is kept in this browser so a refresh doesn't lose it
+interface SoloSave {
+  seats: SeatConfig[];
+  options: Partial<GameOptions>;
+  key: number;
+}
+function clearSolo(key: number) {
+  try {
+    localStorage.removeItem('uni-solo');
+    localStorage.removeItem(`uni-solo-${key}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+function OptionsPicker({ value, onChange }: { value: Partial<GameOptions>; onChange: (o: Partial<GameOptions>) => void }) {
+  const target = value.target ?? 10;
+  return (
+    <details className="options">
+      <summary>Game options</summary>
+      <div className="seg">
+        {[
+          [8, '$800M quick'],
+          [10, '$1B standard'],
+          [12, '$1.2B long'],
+        ].map(([t, label]) => (
+          <button key={t} className={`seg-b ${target === t ? 'on' : ''}`} onClick={() => onChange({ ...value, target: t as number })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={!!value.balancedDice} onChange={(e) => onChange({ ...value, balancedDice: e.target.checked })} />
+        Balanced dice (every total comes up as often as the odds say)
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={value.friendlyHack ?? true} onChange={(e) => onChange({ ...value, friendlyHack: e.target.checked })} />
+        Too small to hack (founders at $200M or less are safe)
+      </label>
+    </details>
+  );
+}
+
+function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Partial<GameOptions>) => void; onRoom: (id: string) => void; onResume: (s: SoloSave) => void }) {
+  const [options, setOptions] = useState<Partial<GameOptions>>(store<Partial<GameOptions>>('uni-options') || {});
+  const saved = useMemo(() => store<SoloSave>('uni-solo'), []);
+  const changeOptions = (o: Partial<GameOptions>) => {
+    setOptions(o);
+    store('uni-options', o);
+  };
+  const [wake, setWake] = useState('');
   const [name, setName] = useState<string>(store<string>('uni-name') || '');
   const [picked, setPicked] = useState<string[]>(['visionary', 'disruptor', 'growth']);
   const [rules, setRules] = useState(false);
@@ -104,7 +160,8 @@ function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (
     store('uni-name', name.trim());
     const bots = picked.length >= 2 ? picked : ['visionary', 'disruptor'];
     const seats: SeatConfig[] = [{ name: myName, isBot: false, persona: null }, ...bots.map((id) => ({ name: PERSONA_BY_ID[id].name, isBot: true, persona: id }))];
-    onSolo(seats);
+    if (saved) clearSolo(saved.key);
+    onSolo(seats, options);
   };
 
   const createRoom = async () => {
@@ -113,7 +170,19 @@ function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (
     setErr('');
     try {
       const lobby = new LobbyClient({ server: SERVER });
-      const { matchID } = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, setupData: { options: {} } });
+      // The free server naps when idle: keep retrying for about a minute while it wakes up
+      const t0 = Date.now();
+      let created: { matchID: string } | null = null;
+      while (!created) {
+        try {
+          created = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, setupData: { options } });
+        } catch (e) {
+          if (Date.now() - t0 > 75000) throw e;
+          setWake(`Waking up the game server… ${Math.round((Date.now() - t0) / 1000)}s (free hosting naps when idle)`);
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      }
+      const { matchID } = created;
       const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: '0', playerName: myName });
       store(`uni-room-${matchID}`, { playerID: '0', credentials: j.playerCredentials, name: myName });
       onRoom(matchID);
@@ -121,6 +190,7 @@ function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (
       setErr("Couldn't reach the game server. Try again in a moment, or play solo.");
     } finally {
       setBusy(false);
+      setWake('');
     }
   };
 
@@ -139,6 +209,11 @@ function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (
           <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
         </label>
 
+        {saved && (
+          <button className="btn primary big wide resume" onClick={() => onResume(saved)}>
+            Resume your game vs {saved.seats.filter((x) => x.isBot).length} bots
+          </button>
+        )}
         <section className="mode">
           <h2>Play vs founder bots</h2>
           <p className="muted">Pick up to 3 rivals.</p>
@@ -151,6 +226,7 @@ function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (
               </button>
             ))}
           </div>
+          <OptionsPicker value={options} onChange={changeOptions} />
           <button className="btn primary big wide" onClick={startSolo} disabled={picked.length < 2}>
             {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${picked.length} bots`}
           </button>
@@ -168,7 +244,7 @@ function Home({ onSolo, onRoom }: { onSolo: (s: SeatConfig[]) => void; onRoom: (
               ))}
             </div>
             <button className="btn big wide" onClick={createRoom} disabled={busy}>
-              {busy ? 'Creating room…' : 'Create a room'}
+              {busy ? wake || 'Creating room…' : 'Create a room'}
             </button>
             {err && <p className="err">{err}</p>}
           </section>
@@ -189,17 +265,18 @@ function UniBoard(props: BoardProps<G> & ExtraProps) {
   return <GameScreen {...props} />;
 }
 
-function SoloGame({ seats, onExit, demo }: { seats: SeatConfig[]; onExit: () => void; demo?: boolean }) {
+function SoloGame({ save, onExit, demo }: { save: SoloSave; onExit: () => void; demo?: boolean }) {
+  const { seats } = save;
   const { ClientC, stop } = useMemo(() => {
-    const mp = Local();
-    const game = withSetup({ seats });
+    const mp = demo ? Local() : Local({ persist: true, storageKey: `uni-solo-${save.key}` });
+    const game = withSetup({ seats, options: save.options });
     const ClientC = Client({ game, board: UniBoard as any, multiplayer: mp, numPlayers: seats.length, debug: false, loading: Loading }) as any;
     const bots = seats.map((s, i) => ({ s, i })).filter((x) => x.s.isBot).map((x) => ({ playerID: String(x.i) }));
     const stop = startBots({ game, multiplayer: mp, numPlayers: seats.length, seats: bots, speed: demo ? () => DEMO_SPEED : getSpeed });
     return { ClientC, stop };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stop(), [stop]);
-  return demo ? <ClientC onExit={onExit} /> : <ClientC playerID="0" onExit={onExit} solo />;
+  return demo ? <ClientC onExit={onExit} /> : <ClientC playerID="0" onExit={onExit} solo onGameOver={() => clearSolo(save.key)} />;
 }
 
 function Loading() {
