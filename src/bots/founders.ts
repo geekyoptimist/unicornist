@@ -11,7 +11,7 @@ export interface Persona {
   rdBias: number; // how much it likes R&D cards
   tradeEagerness: number; // 0..1, how often it sends B2B offers
   hackAggression: number; // 0..1, how eagerly it plays Hackers
-  generosity: number; // how lopsided an offer it will accept (lower = stingier)
+  generosity: number; // 0.75..1: how lopsided an offer it will accept (lower = stingier)
   lines: Record<LineKey, string[]>;
 }
 
@@ -124,7 +124,7 @@ export const PERSONAS: Persona[] = [
       unicorn: ['Legacy players should be nervous.'],
       feature: ['Breaking things on purpose.'],
       rd: ['New weapon in the R&D lab.', 'Stealth mode activated.'],
-      hack: ['Your Sector is now my Sector.', 'Disrupted.', 'Should have patched that.'],
+      hack: ['Your turf is now my turf.', 'Disrupted.', 'Should have patched that.'],
       hacked: ['Bold. I respect it. Revenge is queued.'],
       tradeYes: ['Fine. For now.'],
       tradeNo: ['Why trade when I can take?'],

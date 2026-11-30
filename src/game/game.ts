@@ -7,6 +7,8 @@ import {
   featureEdgeLegal,
   hackTargets,
   legalFundings,
+  legalFeatures,
+  pivotLegal,
   legalUnicorns,
   pay,
   publicValuation,
@@ -28,6 +30,7 @@ import {
   RDType,
   RD_LABEL,
   RESOURCES,
+  SECTOR_LABEL,
   RESOURCE_LABEL,
   Resource,
   emptyHand,
@@ -140,7 +143,8 @@ function afterChainChange(G: G) {
   }
 }
 
-function produce(G: G, roll: number) {
+/** Pays Revenue for a roll and returns the summary for the roll's log line. */
+function produce(G: G, roll: number, notes: [string, LogEntry['kind']][]): string {
   const demand: Record<Resource, Record<string, number>> = {
     cash: {},
     code: {},
@@ -165,7 +169,7 @@ function produce(G: G, roll: number) {
     if (total === 0) continue;
     const owners = Object.keys(demand[r]);
     if (total > G.bank[r] && owners.length > 1) {
-      log(G, null, `The bank is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`);
+      notes.push([`The bank is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`, 'info']);
       continue;
     }
     for (const pid of owners) {
@@ -177,12 +181,10 @@ function produce(G: G, roll: number) {
     }
   }
   const blocked = G.board.hexes.find((h) => h.id === G.hack && h.demand === roll);
-  if (blocked) log(G, null, `The Hack blocks the ${roll} on ${blocked.sector === 'saturated' ? 'the Saturated Market' : 'a Sector'}.`, 'hack');
-  const pids = Object.keys(gains);
-  if (pids.length) {
-    log(G, null, pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join('; '), 'roll');
-  } else if (!blocked) log(G, null, `No Revenue on ${roll}.`, 'roll');
+  if (blocked) notes.push([`The Hack blocks the ${roll} on the ${SECTOR_LABEL[blocked.sector]} tile.`, 'hack']);
   fx(G, { type: 'revenue', data: { roll, hits: hexHits.filter((h) => gains[h.pid]), gains } });
+  const pids = G.order.filter((p) => gains[p]);
+  return pids.length ? pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join(' · ') : 'nobody collects';
 }
 
 function startHackMove(G: G, returnStage: G['stage']) {
@@ -396,12 +398,16 @@ export const Unicornist: Game<G, any, SetupData> = {
         const d = rollDice(G, random);
         G.dice = d;
         const total = d[0] + d[1];
-        log(G, playerID, `${nameOf(G, playerID)} rolls ${total}.`, 'roll');
         fx(G, { type: 'roll', pid: playerID, data: { dice: d, total } });
         if (total === 7) {
+          log(G, playerID, `🎲 ${nameOf(G, playerID)} rolls 7: Burn Rate and the Hack.`, 'roll');
           enterDiscardOrHack(G);
         } else {
-          produce(G, total);
+          const notes: [string, LogEntry['kind']][] = [];
+          const summary = produce(G, total, notes);
+          // One grouped line per roll, then any Hack or bank notes it caused
+          log(G, playerID, `🎲 ${nameOf(G, playerID)} rolls ${total} → ${summary}`, 'roll');
+          notes.forEach(([t, k]) => log(G, null, t, k));
           G.stage = 'main';
         }
       },
@@ -427,7 +433,7 @@ export const Unicornist: Game<G, any, SetupData> = {
         G.hack = hexId;
         fx(G, { type: 'hack', pid: playerID, data: { hex: hexId } });
         const hex = G.board.hexes[hexId];
-        log(G, playerID, `${nameOf(G, playerID)} sends the Hack to ${hex.demand ? `the ${hex.demand}` : 'the Saturated Market'}.`, 'hack');
+        log(G, playerID, `${nameOf(G, playerID)} sends the Hack to ${hex.demand ? `the ${hex.demand} on the ${SECTOR_LABEL[hex.sector]} tile` : 'the Empty tile'}.`, 'hack');
         const cands = stealCandidates(G, playerID, hexId);
         if (cands.length === 0) {
           G.stage = G.hackReturnStage;
@@ -545,8 +551,9 @@ export const Unicornist: Game<G, any, SetupData> = {
           log(G, playerID, `${p.name} launches a Hostile Takeover and takes ${total} ${RESOURCE_LABEL[r]}.`, 'rd');
         } else if (type === 'hackathon') {
           const remaining = p.piecesLeft.feature;
+          if (remaining < 1 || legalFeatures(G, playerID).length < 1) return INVALID_MOVE;
           G.freeFeatures = Math.min(2, remaining);
-          log(G, playerID, `${p.name} runs a Hackathon: 2 free Features.`, 'rd');
+          log(G, playerID, `${p.name} runs a Hackathon: ${G.freeFeatures} free Feature${G.freeFeatures === 1 ? '' : 's'}.`, 'rd');
         } else if (type === 'demoday') {
           G.demoDay = true;
           log(G, playerID, `${p.name} nails Demo Day: Open Market trades are 2 for 1 this turn.`, 'rd');
@@ -556,19 +563,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           const ha = G.board.hexes[a];
           const hb = G.board.hexes[b];
           if (!ha || !hb || a === b || ha.demand == null || hb.demand == null) return INVALID_MOVE;
-          const touches = (h: typeof ha) => h.vertices.some((v) => G.buildings[v]?.owner === playerID);
-          if (!touches(ha) || !touches(hb)) return INVALID_MOVE;
-          // 6-and-8 rule still applies after the swap
-          const nd = G.board.hexes.map((h) => (h.id === a ? hb.demand : h.id === b ? ha.demand : h.demand));
-          const hot = (n: number | null) => n === 6 || n === 8;
-          for (const h of G.board.hexes) {
-            if (!hot(nd[h.id])) continue;
-            for (const v of h.vertices) {
-              for (const h2 of G.board.vertices[v].hexes) {
-                if (h2 !== h.id && hot(nd[h2])) return INVALID_MOVE;
-              }
-            }
-          }
+          if (!pivotLegal(G, playerID, a, b)) return INVALID_MOVE;
           const t = ha.demand;
           ha.demand = hb.demand;
           hb.demand = t;
@@ -642,37 +637,44 @@ export const Unicornist: Game<G, any, SetupData> = {
     },
 
     /** The active player closes a deal: with an accepter of their own offer, or by accepting a counter. */
-    acceptOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, withPid?: string) => {
-      if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
-      const o = G.offers.find((x) => x.id === offerId);
-      if (!o) return INVALID_MOVE;
-      let giver: string, taker: string; // giver gives o.give to taker, taker gives o.want to giver
-      if (o.from === playerID) {
-        if (!withPid || o.responses[withPid] !== 'accept') return INVALID_MOVE;
-        giver = playerID;
-        taker = withPid;
-      } else if (o.to === playerID) {
-        giver = o.from;
-        taker = playerID;
-      } else return INVALID_MOVE;
-      const gh = G.players[giver].hand;
-      const th = G.players[taker].hand;
-      if (!canAfford(gh, o.give) || !canAfford(th, o.want)) return INVALID_MOVE;
-      for (const r of RESOURCES) {
-        gh[r] += o.want[r] - o.give[r];
-        th[r] += o.give[r] - o.want[r];
-      }
-      G.stats[giver].trades += 1;
-      G.stats[taker].trades += 1;
-      log(G, playerID, `B2B Deal: ${nameOf(G, giver)} gives ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
-      fx(G, { type: 'trade', pid: playerID, data: { a: giver, b: taker } });
-      clearOffers(G);
+    // Runs on the server only: the client can't see the partner's hand, so its check would always fail.
+    acceptOffer: {
+      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, withPid?: string) => {
+        if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+        const o = G.offers.find((x) => x.id === offerId);
+        if (!o) return INVALID_MOVE;
+        let giver: string, taker: string; // giver gives o.give to taker, taker gives o.want to giver
+        if (o.from === playerID) {
+          if (!withPid || o.responses[withPid] !== 'accept') return INVALID_MOVE;
+          giver = playerID;
+          taker = withPid;
+        } else if (o.to === playerID) {
+          giver = o.from;
+          taker = playerID;
+        } else return INVALID_MOVE;
+        const gh = G.players[giver].hand;
+        const th = G.players[taker].hand;
+        if (!canAfford(gh, o.give) || !canAfford(th, o.want)) return INVALID_MOVE;
+        for (const r of RESOURCES) {
+          gh[r] += o.want[r] - o.give[r];
+          th[r] += o.give[r] - o.want[r];
+        }
+        G.stats[giver].trades += 1;
+        G.stats[taker].trades += 1;
+        log(G, playerID, `B2B Deal: ${nameOf(G, giver)} gives ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
+        fx(G, { type: 'trade', pid: playerID, data: { a: giver, b: taker } });
+        clearOffers(G);
+      },
+      client: false,
     },
 
+    /** The sender withdraws a term sheet, or the active player turns down a counter-offer made to them. */
     cancelOffer: ({ G, playerID }: MoveCtx, offerId: number) => {
       const o = G.offers.find((x) => x.id === offerId);
-      if (!o || o.from !== playerID) return INVALID_MOVE;
+      if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
       G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
+      if (o.from === playerID && o.to === 'all') log(G, playerID, `${nameOf(G, playerID)} withdraws the term sheet.`, 'trade');
+      else if (o.to === playerID) log(G, playerID, `${nameOf(G, playerID)} declines ${nameOf(G, o.from)}'s counter.`, 'trade');
     },
 
     endTurn: ({ G, ctx, playerID, events }: MoveCtx) => {

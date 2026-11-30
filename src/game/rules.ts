@@ -190,6 +190,39 @@ export function bankRate(G: G, pid: string, r: Resource): number {
   return 4;
 }
 
+// ---------- Pivot ----------
+
+/** Sectors with a Demand token that touch one of the player's buildings. */
+export function pivotHexes(G: G, pid: string): number[] {
+  return G.board.hexes.filter((h) => h.demand != null && h.vertices.some((v) => G.buildings[v]?.owner === pid)).map((h) => h.id);
+}
+
+/** Can the player swap the Demand tokens of Sectors a and b? The 6-and-8 rule still applies after the swap. */
+export function pivotLegal(G: G, pid: string, a: number, b: number): boolean {
+  const ha = G.board.hexes[a];
+  const hb = G.board.hexes[b];
+  if (!ha || !hb || a === b || ha.demand == null || hb.demand == null) return false;
+  const mine = pivotHexes(G, pid);
+  if (!mine.includes(a) || !mine.includes(b)) return false;
+  const nd = G.board.hexes.map((h) => (h.id === a ? hb.demand : h.id === b ? ha.demand : h.demand));
+  const hot = (n: number | null) => n === 6 || n === 8;
+  for (const h of G.board.hexes) {
+    if (!hot(nd[h.id])) continue;
+    for (const v of h.vertices) {
+      for (const h2 of G.board.vertices[v].hexes) {
+        if (h2 !== h.id && hot(nd[h2])) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Is there at least one legal Pivot for this player? */
+export function canPivot(G: G, pid: string): boolean {
+  const ids = pivotHexes(G, pid);
+  return ids.some((a, i) => ids.slice(i + 1).some((b) => pivotLegal(G, pid, a, b)));
+}
+
 // ---------- The Hack ----------
 
 export function hackTargets(G: G, pid: string): number[] {
@@ -216,7 +249,10 @@ export function playersOnHex(G: G, hexId: number): string[] {
 }
 
 export function stealCandidates(G: G, pid: string, hexId: number): string[] {
-  return playersOnHex(G, hexId).filter((p) => p !== pid && handSize(G.players[p].hand) > 0);
+  // "Too small to hack" also protects small founders who share a Sector with a bigger one.
+  return playersOnHex(G, hexId).filter(
+    (p) => p !== pid && handSize(G.players[p].hand) > 0 && !(G.options.friendlyHack && publicValuation(G, p) <= 2),
+  );
 }
 
 // ---------- Production preview (used by bots and hints) ----------

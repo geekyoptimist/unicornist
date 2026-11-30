@@ -78,9 +78,9 @@ function geometry() {
 
 const SECTOR_BAG: SectorType[] = [
   ...Array(4).fill('cash'),
-  ...Array(4).fill('code'),
+  ...Array(3).fill('code'),
   ...Array(4).fill('talent'),
-  ...Array(3).fill('users'),
+  ...Array(4).fill('users'),
   ...Array(3).fill('ip'),
   'saturated',
 ];

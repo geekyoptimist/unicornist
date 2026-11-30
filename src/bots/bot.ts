@@ -15,7 +15,7 @@ import {
   valuation,
   vertexFree,
 } from '../game/rules';
-import { COSTS, G, Hand, PMF_MIN, RESOURCES, Resource, emptyHand, handSize } from '../game/types';
+import { COSTS, G, Hand, OFFER_WINDOW_MS, PMF_MIN, RESOURCES, Resource, emptyHand, handSize } from '../game/types';
 import { PERSONA_BY_ID, Persona } from './founders';
 
 export interface BotAction {
@@ -28,6 +28,7 @@ export interface BotMemory {
   offersSent: number;
   waitingOffer: number | null;
   waitSteps: number;
+  waitStart: number;
   bankTrades: number;
   respondedOffers: Record<number, boolean>;
   countered: Record<number, boolean>;
@@ -38,6 +39,7 @@ export const newMemory = (): BotMemory => ({
   offersSent: 0,
   waitingOffer: null,
   waitSteps: 0,
+  waitStart: 0,
   bankTrades: 0,
   respondedOffers: {},
   countered: {},
@@ -62,7 +64,7 @@ function vertexScore(G: G, pid: string, vid: number, per: Persona, setup: boolea
     const p = pips(hex.demand);
     const r = hex.sector;
     // Value scarce resources and ones we don't produce yet
-    const scarcity = r === 'users' || r === 'ip' ? 1.15 : 1;
+    const scarcity = r === 'code' || r === 'ip' ? 1.15 : 1;
     const lack = prod[r] === 0 ? 1.35 : prod[r] < 4 ? 1.1 : 0.85;
     s += p * per.weights[r] * scarcity * lack * (h === G.hack ? 0.3 : 1);
     if (!seen.has(r)) {
@@ -158,7 +160,7 @@ function chooseGoal(G: G, pid: string, per: Persona): Goal {
   if (hasFunding) score.unicorn = 1.0 * per.unicornBias + (prod.cash + prod.ip) / 12 + (p.piecesLeft.funding === 0 ? 1 : 0);
   if (spots) score.funding = 1.25 + (prod.users + prod.talent) / 20;
   if (!spots && p.piecesLeft.funding > 0 && p.piecesLeft.feature > 0) score.feature = 1.1 * per.featureBias;
-  if (G.deck.length) score.rd = 0.55 * per.rdBias + (prod.ip + prod.users + prod.talent) / 30;
+  if (G.deck.length) score.rd = 0.55 * per.rdBias + (prod.ip + prod.users + prod.cash) / 30;
   // Late game: R&D (patents) and unicorns get more attractive
   const val = valuation(G, pid);
   if (val >= 7) {
@@ -279,7 +281,7 @@ export function botStep(G: G, ctx: Ctx, pid: string, mem: BotMemory, rand: () =>
       const canPay = canAfford(me.hand, o.want);
       const gain = handValue(o.give, vals) - handValue(o.want, vals);
       const threat = publicValuation(G, o.from) >= G.options.target - 2;
-      if (canPay && !threat && gain > 0.15 * per.generosity) return { move: 'respondOffer', args: [o.id, true] };
+      if (canPay && !threat && gain > 0.15 * (1.75 - per.generosity)) return { move: 'respondOffer', args: [o.id, true] };
       // Maybe counter: offer what they want, ask for something we need more
       if (canPay && !threat && !mem.countered[o.id] && rand() < per.tradeEagerness * 0.5) {
         mem.countered[o.id] = true;
@@ -400,7 +402,10 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       }
       const everyone = G.order.filter((p) => p !== pid).every((p) => o.responses[p]);
       mem.waitSteps += 1;
-      if (!everyone && mem.waitSteps < 4) return null; // give humans a moment
+      if (!mem.waitStart) mem.waitStart = Date.now();
+      // Give humans the full answer window (the UI shows them a countdown); bots answer within a few steps.
+      const humanPending = G.order.some((p) => p !== pid && !o.responses[p] && !G.players[p].isBot);
+      if (!everyone && (mem.waitSteps < 4 || (humanPending && Date.now() - mem.waitStart < OFFER_WINDOW_MS))) return null;
       mem.waitingOffer = null;
       return { move: 'cancelOffer', args: [o.id] };
     }
@@ -471,7 +476,7 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
   }
   if (G.deck.length && canAfford(hand, COSTS.rd) && (goal === 'rd' || handSize(hand) >= 6 || rand() < 0.25 * per.rdBias)) {
     // Keep cards for a Unicorn if that's the plan and we're close
-    const uniClose = goal === 'unicorn' && hand.cash >= 2 && hand.ip >= 2;
+    const uniClose = goal === 'unicorn' && hand.cash >= 1 && hand.ip >= 2;
     if (!uniClose) return { move: 'buyRD', args: [] };
   }
 
@@ -519,6 +524,7 @@ export function trackOffer(G: G, pid: string, mem: BotMemory) {
     const mine = G.offers.filter((o) => o.from === pid && o.to === 'all');
     mem.waitingOffer = mine.length ? mine[mine.length - 1].id : null;
     mem.waitSteps = 0;
+    mem.waitStart = 0;
   }
 }
 

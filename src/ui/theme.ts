@@ -1,36 +1,50 @@
 import type { Resource, SectorType } from '../game/types';
 
+// Classic palette: each resource owns the colour of its classic counterpart
+// (Code = brick, Talent = lumber, Users = wool, Cash = grain, IP = ore). No other UI element uses these hues.
 export const SECTOR_COLOR: Record<SectorType, string> = {
-  cash: '#2FBF71',
-  code: '#3D5AFE',
-  talent: '#FFB627',
-  users: '#FF5FA2',
-  ip: '#8B5CF6',
-  saturated: '#D9CFC1',
+  code: '#C8553D',
+  talent: '#2E7D32',
+  users: '#9CCC4A',
+  cash: '#F2B830',
+  ip: '#8A9BA8',
+  saturated: '#E6D3A3',
 };
 
 export const SECTOR_TOP: Record<SectorType, string> = {
-  cash: '#5BD893',
-  code: '#6F84FF',
-  talent: '#FFCB5C',
-  users: '#FF8CBD',
-  ip: '#A88BFA',
-  saturated: '#E8E0D4',
+  code: '#D46A52',
+  talent: '#3F8F43',
+  users: '#AED65F',
+  cash: '#F6C653',
+  ip: '#9DADB8',
+  saturated: '#EEDFB8',
 };
 
-export const RES_ICON: Record<Resource, string> = {
-  cash: '💵',
-  code: '⌨️',
-  talent: '🧑‍💻',
-  users: '👥',
-  ip: '💡',
+export const SECTOR_DARK: Record<SectorType, string> = {
+  code: '#8E3B2A',
+  talent: '#1B5E20',
+  users: '#6E9A2C',
+  cash: '#C08A12',
+  ip: '#5D6D7A',
+  saturated: '#C2A970',
 };
 
+/** Light card backgrounds */
+export const SECTOR_LIGHT: Record<SectorType, string> = {
+  code: '#F2C4B5',
+  talent: '#B9DDB9',
+  users: '#E3F2C6',
+  cash: '#FCEBB8',
+  ip: '#DCE3E8',
+  saturated: '#F5EBD3',
+};
+
+// Seat colours chosen to stand out on every tile colour (pieces also get an ink outline)
 export const PLAYER_COLORS = [
-  { name: 'Red', hex: '#E8363F', text: '#FFFFFF' },
-  { name: 'White', hex: '#F7F5FF', text: '#1D1640' },
-  { name: 'Navy', hex: '#2B2170', text: '#FFFFFF' },
-  { name: 'Teal', hex: '#12C2B0', text: '#1D1640' },
+  { name: 'Blue', hex: '#2563EB', text: '#FFFFFF' },
+  { name: 'Rose', hex: '#E11D48', text: '#FFFFFF' },
+  { name: 'Purple', hex: '#7C3AED', text: '#FFFFFF' },
+  { name: 'Orange', hex: '#F97316', text: '#1D1640' },
 ];
 
 export const INK = '#1D1640';

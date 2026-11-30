@@ -1,6 +1,7 @@
 // Core types for Unicornist. All state is plain JSON so boardgame.io can sync it.
 
-export const RESOURCES = ['cash', 'code', 'talent', 'users', 'ip'] as const;
+// Classic order everywhere in the UI: Code, Talent, Users, Cash, IP (brick, lumber, wool, grain, ore)
+export const RESOURCES = ['code', 'talent', 'users', 'cash', 'ip'] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type Hand = Record<Resource, number>;
 
@@ -15,12 +16,22 @@ export const RESOURCE_LABEL: Record<Resource, string> = {
 };
 
 export const SECTOR_LABEL: Record<SectorType, string> = {
-  cash: 'Financial District',
-  code: 'Dev Hub',
-  talent: 'Campus',
-  users: 'Social Platform',
-  ip: 'Research Lab',
-  saturated: 'Saturated Market',
+  cash: 'Cash',
+  code: 'Code',
+  talent: 'Talent',
+  users: 'Users',
+  ip: 'IP',
+  saturated: 'Empty',
+};
+
+/** Classic names, shown as an optional hint for players who know the genre. Never the trademarked game's name. */
+export const CLASSIC_LABEL: Record<SectorType, string> = {
+  code: 'Brick',
+  talent: 'Lumber',
+  users: 'Wool',
+  cash: 'Grain',
+  ip: 'Ore',
+  saturated: 'Desert',
 };
 
 export interface Hex {
@@ -30,7 +41,7 @@ export interface Hex {
   x: number;
   y: number;
   sector: SectorType;
-  demand: number | null; // 2..12, null for the Saturated Market
+  demand: number | null; // 2..12, null for the Empty tile
   vertices: number[];
   edges: number[];
 }
@@ -81,12 +92,12 @@ export const RD_LABEL: Record<RDType, string> = {
 };
 
 export const RD_TEXT: Record<RDType, string> = {
-  hacker: 'Move the Hack to a rival Sector and steal 1 card from a player there.',
+  hacker: 'Move the Hack to a rival tile and steal 1 card from a player there.',
   patent: '+1 Valuation ($100M). Stays hidden until the game ends.',
   grant: 'Take any 2 resources from the bank.',
   hackathon: 'Build 2 Features for free right away.',
   takeover: 'Name a resource. Every rival hands you all of it.',
-  pivot: 'Swap the Demand tokens of two Sectors that each touch one of your buildings.',
+  pivot: 'Swap the Demand tokens of two tiles that each touch one of your buildings.',
   demoday: 'For the rest of this turn, your Open Market trades are 2 for 1.',
 };
 
@@ -123,6 +134,9 @@ export type Stage =
   | 'steal'
   | 'main'
   | 'over';
+
+/** How long a human gets to answer a bot's term sheet before the bot withdraws it. */
+export const OFFER_WINDOW_MS = 12000;
 
 export interface Offer {
   id: number;
@@ -209,8 +223,8 @@ export const handSize = (h: Hand) => RESOURCES.reduce((s, r) => s + h[r], 0);
 export const COSTS = {
   feature: { cash: 0, code: 1, talent: 1, users: 0, ip: 0 } as Hand,
   funding: { cash: 1, code: 1, talent: 1, users: 1, ip: 0 } as Hand,
-  unicorn: { cash: 3, code: 0, talent: 0, users: 0, ip: 2 } as Hand,
-  rd: { cash: 0, code: 0, talent: 1, users: 1, ip: 1 } as Hand,
+  unicorn: { cash: 2, code: 0, talent: 0, users: 0, ip: 3 } as Hand,
+  rd: { cash: 1, code: 0, talent: 0, users: 1, ip: 1 } as Hand,
 };
 
 export type BuildKind = keyof typeof COSTS;
