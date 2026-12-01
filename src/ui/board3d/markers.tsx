@@ -28,7 +28,6 @@ const whiteMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: tr
 const inkMat = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.4, depthWrite: false });
 const hoverMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', depthWrite: false, transparent: true, opacity: 1 });
 const hoverOutlineMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', side: THREE.BackSide, depthWrite: false });
-const outlineMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', side: THREE.BackSide, transparent: true, opacity: 0.85, depthWrite: false });
 
 interface MarkerMats {
   ring: THREE.MeshBasicMaterial;
@@ -175,8 +174,8 @@ export function EdgeMarker({ x, z, angle, len, onPick, color = '#FFFFFF', big }:
   return (
     <group position={[x, TOP, z]} rotation={[0, angle, 0]} {...handlers} onClick={pickHandler(onPick)}>
       <group ref={ref} position={[0, ROAD_R, 0]}>
-        <mesh geometry={ROAD.colour} material={hover ? m.ghostHover : big ? bigFillMat : m.ghost} renderOrder={5} />
-        <mesh geometry={roadOutline} material={hover ? hoverOutlineMat : big ? m.outline : outlineMat} renderOrder={4} />
+        <mesh geometry={ROAD.colour} material={hover ? m.ghostHover : bigFillMat} renderOrder={5} />
+        <mesh geometry={roadOutline} material={hover ? hoverOutlineMat : m.outline} renderOrder={4} />
       </group>
       <mesh geometry={eHitGeom} material={hitMat} position={[0, 0.2, 0]} scale={[len, 1, 1]} />
     </group>
