@@ -93,9 +93,12 @@ export const sfx = {
     tone(392, 0.12, 'sine', 0.1);
     tone(784, 0.2, 'sine', 0.08, 0.1);
   },
+  /** "Your quarter": a short, soft two-note chime (a fifth up, with a quiet octave shimmer). */
   turn: () => {
-    tone(784, 0.12, 'sine', 0.08);
-    tone(1175, 0.2, 'sine', 0.07, 0.1);
+    tone(659, 0.32, 'sine', 0.07);
+    tone(1318, 0.22, 'sine', 0.018);
+    tone(988, 0.45, 'sine', 0.065, 0.13);
+    tone(1976, 0.3, 'sine', 0.014, 0.13);
   },
   bad: () => tone(200, 0.2, 'sawtooth', 0.06, 0, 120),
   ipo: () => {

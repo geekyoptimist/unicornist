@@ -34,7 +34,17 @@ const VIEW_DIR = new Vector3(0, 0.88, 0.48).normalize();
  * `recenterKey` changes ease the view back to this framing; `onHexClick` reports plain clicks (not drags)
  * on any tile, so the HUD can explain why a tile isn't a legal target.
  */
-function CameraRig({ G, inset, recenterKey, onHexClick }: { G: G; inset?: BoardInset; recenterKey?: number; onHexClick?: (hexId: number) => void }) {
+/** Build targets for tap-to-nearest resolution on phones: world positions (x, y, z triplets) and their ids. */
+interface SnapTargets {
+  ids: number[];
+  pts: Float32Array;
+  onPick: (id: number) => void;
+}
+/** A tap within this many CSS px of a build target picks it (nearest wins), well over the 44 px touch guideline. */
+const SNAP_PX = 34;
+const _snap = new Vector3();
+
+function CameraRig({ G, inset, recenterKey, onHexClick, snap }: { G: G; inset?: BoardInset; recenterKey?: number; onHexClick?: (hexId: number) => void; snap?: SnapTargets | null }) {
   const { camera, size, gl } = useThree();
   const controls = useThree((s) => s.controls) as any;
   const fitPos = useRef(new Vector3(0, 12, 6.5));
@@ -126,9 +136,15 @@ function CameraRig({ G, inset, recenterKey, onHexClick }: { G: G; inset?: BoardI
   // Plain clicks on the board (moved under 6 px) -> the tile under the pointer.
   const cb = useRef(onHexClick);
   cb.current = onHexClick;
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  // Dev-only hook for scripted playtests (stripped from production builds)
+  if ((import.meta as any).env?.DEV) (window as any).__uniCam = { camera, el: gl.domElement };
   useEffect(() => {
     const el = gl.domElement;
     let down: { x: number; y: number } | null = null;
+    let pointers = 0;
+    let multi = false;
     const spacing = (() => {
       const hs = board.hexes;
       let s = Infinity;
@@ -136,14 +152,33 @@ function CameraRig({ G, inset, recenterKey, onHexClick }: { G: G; inset?: BoardI
       return Number.isFinite(s) ? s : 1.7;
     })();
     const onDown = (e: PointerEvent) => {
-      down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+      pointers++;
+      if (pointers > 1) multi = true; // a pinch is never a tap
+      down = e.button === 0 && !multi ? { x: e.clientX, y: e.clientY } : null;
     };
     const onUp = (e: PointerEvent) => {
-      if (!down || !cb.current) return;
+      pointers = Math.max(0, pointers - 1);
+      const wasMulti = multi;
+      if (pointers === 0) multi = false;
+      if (!down || wasMulti) return (down = null), undefined;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
       if (moved > 6) return;
       const r = el.getBoundingClientRect();
+      // Phones: snap the tap to the nearest build target on screen
+      const sn = snapRef.current;
+      if (sn && sn.ids.length) {
+        let best = -1;
+        let bd = SNAP_PX;
+        for (let i = 0; i < sn.ids.length; i++) {
+          _snap.set(sn.pts[i * 3], sn.pts[i * 3 + 1], sn.pts[i * 3 + 2]).project(camera);
+          const d = Math.hypot(r.left + ((_snap.x + 1) / 2) * r.width - e.clientX, r.top + ((1 - _snap.y) / 2) * r.height - e.clientY);
+          if (d < bd) [best, bd] = [i, d];
+        }
+        if (best >= 0) sn.onPick(sn.ids[best]);
+        return;
+      }
+      if (!cb.current) return;
       const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       const ray = new Raycaster();
       ray.setFromCamera(ndc, camera);
@@ -157,11 +192,18 @@ function CameraRig({ G, inset, recenterKey, onHexClick }: { G: G; inset?: BoardI
       }
       if (best >= 0 && bd < spacing * 0.55) cb.current(best);
     };
+    const onCancel = () => {
+      pointers = Math.max(0, pointers - 1);
+      if (pointers === 0) multi = false;
+      down = null;
+    };
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onCancel);
     return () => {
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onCancel);
     };
   }, [gl, camera, board]);
   return null;
@@ -210,9 +252,11 @@ export interface Board3DProps {
   onHexClick?: (hexId: number) => void;
   /** Let the player orbit the board (off by default: the board stays put). */
   rotate?: boolean;
+  /** Phones: taps snap to the nearest vertex/edge target and markers are drawn bigger. */
+  snap?: boolean;
 }
 
-export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClick, rotate = false }: Board3DProps) {
+export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClick, rotate = false, snap = false }: Board3DProps) {
   const { board } = G;
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const seenFx = useRef<number>(-1);
@@ -303,11 +347,27 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
     return seat ? PLAYER_COLORS[seat.color].hex : '#FFFFFF';
   }, [pick]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const snapTargets = useMemo<SnapTargets | null>(() => {
+    if (!snap || !(vPick || ePick)) return null;
+    const p = (vPick || ePick)!;
+    const pts = new Float32Array(p.ids.length * 3);
+    p.ids.forEach((id, i) => {
+      if (vPick) {
+        const v = board.vertices[id];
+        pts.set([v.x, TOP + 0.2, v.y], i * 3);
+      } else {
+        const g = edgeGeom[id];
+        pts.set([g.x, TOP + 0.08, g.z], i * 3);
+      }
+    });
+    return { ids: p.ids, pts, onPick: p.onPick };
+  }, [snap, pick, board, edgeGeom]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true }}>
       <color attach="background" args={['#E4DAFF']} />
       <fog attach="fog" args={['#E4DAFF', 32, 60]} />
-      <CameraRig G={G} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} />
+      <CameraRig G={G} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={snapTargets} />
       <hemisphereLight args={['#FFF1DE', '#8E7CF0', 0.9]} />
       <ambientLight intensity={0.18} />
       {/* warm key (the only shadow caster) + cool fill from the opposite side */}
@@ -364,11 +424,11 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
       <TheHack hex={board.hexes[G.hack]} />
       {vPick?.ids.map((id) => {
         const v = board.vertices[id];
-        return <VertexMarker key={`vm${id}`} x={v.x} z={v.y} kind={vPick.style} color={pickColor} onPick={() => vPick.onPick(id)} />;
+        return <VertexMarker key={`vm${id}`} x={v.x} z={v.y} kind={vPick.style} color={pickColor} big={snap} onPick={snap ? undefined : () => vPick.onPick(id)} />;
       })}
       {ePick?.ids.map((id) => {
         const g = edgeGeom[id];
-        return <EdgeMarker key={`em${id}`} {...g} color={pickColor} onPick={() => ePick.onPick(id)} />;
+        return <EdgeMarker key={`em${id}`} {...g} color={pickColor} big={snap} onPick={snap ? undefined : () => ePick.onPick(id)} />;
       })}
       <Effects />
       {floaters.map((f) => (

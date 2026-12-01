@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { pips } from '../../game/board';
 import type { SectorType } from '../../game/types';
-import { INK, SECTOR_DARK, SECTOR_LIGHT } from '../theme';
+import { INK, SECTOR_COLOR, SECTOR_DARK, SECTOR_LIGHT } from '../theme';
 import { iconDataUrl } from '../icons';
 
 export const TILE_H = 0.28;
@@ -43,13 +43,14 @@ export function tokenTexture(n: number): THREE.Texture {
     g.font = `800 ${n >= 10 ? 236 : 280}px "Bricolage Grotesque", system-ui, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(String(n), S / 2, S / 2 - 30);
+    g.fillText(String(n), S / 2, S / 2 - 40);
+    // Pips: big enough to count on a phone (the disc is ~30 px there)
     const p = pips(n);
-    const gap = 40;
+    const gap = 48;
     const w = (p - 1) * gap;
     for (let i = 0; i < p; i++) {
       g.beginPath();
-      g.arc(S / 2 - w / 2 + i * gap, S / 2 + 150, 14, 0, Math.PI * 2);
+      g.arc(S / 2 - w / 2 + i * gap, S / 2 + 140, 20, 0, Math.PI * 2);
       g.fill();
     }
     t.needsUpdate = true;
@@ -101,9 +102,22 @@ export function portTexture(kind: SectorType | 'any', ratio: number): THREE.Text
     g.strokeStyle = any ? INK : SECTOR_DARK[kind as SectorType];
     g.stroke();
     if (any) {
+      // "any": a ring of all five resource colours around the word
+      const cols = Object.values(SECTOR_COLOR).slice(0, 5);
+      for (let i = 0; i < 5; i++) {
+        g.beginPath();
+        g.arc(cx, cy, 50, -Math.PI / 2 + (i * 2 * Math.PI) / 5, -Math.PI / 2 + ((i + 1) * 2 * Math.PI) / 5);
+        g.lineWidth = 12;
+        g.strokeStyle = cols[i];
+        g.stroke();
+      }
+      g.beginPath();
+      g.arc(cx, cy, 44, 0, Math.PI * 2);
+      g.fillStyle = '#FFFDF6';
+      g.fill();
       g.fillStyle = INK;
-      g.font = '800 70px "Bricolage Grotesque", system-ui, sans-serif';
-      g.fillText('?', cx, cy + 4);
+      g.font = '800 46px "Bricolage Grotesque", system-ui, sans-serif';
+      g.fillText('any', cx, cy - 2);
     } else if (img) g.drawImage(img, cx - 42, cy - 42, 84, 84);
     t.needsUpdate = true;
   };

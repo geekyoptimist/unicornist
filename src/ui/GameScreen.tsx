@@ -19,13 +19,13 @@ import {
 import { COSTS, G, Hand, Offer, RDType, RD_LABEL, RD_TEXT, RESOURCES, RESOURCE_LABEL, Resource, emptyHand, handSize } from '../game/types';
 import { CLASSIC_LABEL } from '../game/types';
 import { PLAYER_COLORS, SECTOR_COLOR, money } from './theme';
-import { ResIcon, StatIcon } from './icons';
-import { classicHints, countGamePlayed, getSpeed, setSpeed, SPEEDS, usePrefs } from './prefs';
+import { ResIcon, StatIcon, iconDataUrl } from './icons';
+import { classicHints, countGamePlayed, getAutoRoll, getSpeed, setAutoRoll, setSpeed, SPEEDS, usePrefs } from './prefs';
 import { sfx, isMuted, setMuted } from './sound';
 import { LineKey, PERSONA_BY_ID, pickLine } from '../bots/founders';
 import { RulesModal } from './Rules';
 import { GameOver } from './GameOver';
-import { HUMAN_OFFER_WINDOW_MS, botStep, newMemory } from '../bots/bot';
+import { HUMAN_OFFER_WINDOW_MS, botStep, newMemory, setOfferHold } from '../bots/bot';
 
 export interface ExtraProps {
   onExit: () => void;
@@ -100,6 +100,53 @@ function Avatar({ G, pid, size }: { G: G; pid: string; size?: number }) {
 
 type Gain = { n: number; key: number };
 
+const REDUCED = typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * Fly a DOM copy of a revenue chip from where the board's chip stopped (x, y: CSS px) to `target`
+ * along a slight arc (~500 ms, ease-in-out), then call `onLand`. Rival chips (`small`) shrink and fade.
+ * One element and one Web Animation per chip; nothing runs per frame on our side.
+ */
+function flyChip(res: Resource, seat: string, x: number, y: number, size: number, target: Element, small: boolean, onLand: () => void) {
+  const tr = target.getBoundingClientRect();
+  if (!tr.width || !Number.isFinite(x) || !Number.isFinite(y)) return onLand();
+  const S = Math.round(Math.max(22, Math.min(40, size || 28)));
+  const tx = tr.left + tr.width / 2;
+  const ty = tr.top + tr.height / 2;
+  const dx = tx - x;
+  const dy = ty - y;
+  const lift = -Math.min(90, 0.22 * Math.hypot(dx, dy) + 20);
+  const endScale = small ? 0.5 : 26 / S;
+  const el = document.createElement('div');
+  el.className = 'fly-chip';
+  el.style.cssText = `left:${x - S / 2}px;top:${y - S / 2}px;width:${S}px;height:${S}px;--pc:${seat}`;
+  const img = document.createElement('img');
+  img.src = iconDataUrl(res);
+  img.alt = '';
+  el.appendChild(img);
+  document.body.appendChild(el);
+  // sample a quadratic arc: start -> control (midpoint, lifted) -> target
+  const frames: Keyframe[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    const bx = 2 * (1 - t) * t * (dx / 2) + t * t * dx;
+    const by = 2 * (1 - t) * t * (dy / 2 + lift) + t * t * dy;
+    const sc = 1 + (endScale - 1) * t + (small ? 0 : 0.12 * Math.sin(Math.PI * t));
+    frames.push({ transform: `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px) scale(${sc.toFixed(3)})`, opacity: small && t > 0.6 ? 1 - (t - 0.6) / 0.4 : 1 });
+  }
+  const anim = el.animate(frames, { duration: REDUCED ? 250 : small ? 420 : 500, easing: 'ease-in-out', fill: 'forwards' });
+  let landed = false;
+  const land = () => {
+    if (landed) return;
+    landed = true;
+    el.remove();
+    onLand();
+  };
+  anim.onfinish = land;
+  anim.oncancel = land;
+  window.setTimeout(land, 1200); // never strand a chip
+}
+
 export function GameScreen(props: BoardProps<G> & ExtraProps) {
   const { G, ctx, moves, playerID, onExit } = props;
   usePrefs();
@@ -126,10 +173,23 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   const [toast, setToast] = useState<{ text: string; key: number; kind?: string } | null>(null);
   const [banner, setBanner] = useState<{ text: string; sub?: string; key: number; kind: string } | null>(null);
   const [logOpen, setLogOpen] = useState(() => !isTouch && typeof window !== 'undefined' && window.innerWidth >= SIDE_MIN_W);
+  // Phones always start with the log collapsed (also when a desktop window shrinks to phone width)
+  useEffect(() => {
+    if (phone) setLogOpen(false);
+  }, [phone]);
+  const logSeen = useRef(G.logN);
+  if (logOpen) logSeen.current = G.logN;
+  const logUnread = !logOpen && G.logN > logSeen.current;
   const [recenterKey, setRecenterKey] = useState(0);
   const [rollPulse, setRollPulse] = useState(0);
   const [gains, setGains] = useState<Partial<Record<Resource, Gain>>>({});
   const [handNone, setHandNone] = useState(0);
+  // Burn Rate picks live here so taps on the hand can add to them
+  const [burnSel, setBurnSel] = useState<Hand>(emptyHand());
+  const burnNeed = !spectator && G.stage === 'discard' ? G.discardPending[me] || 0 : 0;
+  useEffect(() => {
+    if (!burnNeed) setBurnSel(emptyHand());
+  }, [burnNeed]);
   const lastDice = useRef<[number, number] | null>(null);
   if (G.dice) lastDice.current = G.dice;
   const [intro, setIntro] = useState(() => {
@@ -222,25 +282,64 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     }
   }, [ctx.currentPlayer]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---------- income: bump the matching hand cell with "+n" ----------
+  // ---------- optional auto-roll at the start of your quarter (off by default, ⋯ menu) ----------
+  const autoRoll = getAutoRoll();
+  const autoRolled = useRef('');
+  useEffect(() => {
+    if (!autoRoll || !isMyTurn || G.stage !== 'preroll' || G.freeFeatures > 0) return;
+    // Holding a ready Hacker? You may want to play it before rolling, so leave the roll to you.
+    if (!G.rdPlayedThisTurn && my?.rd?.some((c) => c.type === 'hacker' && c.bought < G.turn)) return;
+    const k = `${G.turn}:${ctx.turn}`;
+    if (autoRolled.current === k) return;
+    const t = setTimeout(() => {
+      autoRolled.current = k;
+      moves.roll();
+    }, 900);
+    return () => clearTimeout(t);
+  }, [autoRoll, isMyTurn, G.stage, G.freeFeatures, ctx.turn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- income: chips fly from the tile into the hand cell, which bumps with "+n" on arrival ----------
   const pendingGain = useRef<Partial<Record<Resource, number>>>({});
+  const lastCoin = useRef(0);
   const bump = useCallback((res: Resource, n: number) => {
     if (n <= 0) return;
     setGains((g) => ({ ...g, [res]: { n: (g[res] && Date.now() - g[res]!.key < 900 ? g[res]!.n : 0) + n, key: Date.now() } }));
   }, []);
+  const gRef = useRef(G);
+  gRef.current = G;
   useEffect(() => {
-    // The board's revenue chips announce themselves when they land in the hand.
+    // The board's revenue chips hand themselves over (with their screen position) when their rise ends.
     const on = (e: Event) => {
       const d = (e as CustomEvent).detail || {};
-      if (String(d.playerId) !== String(me) || !RESOURCES.includes(d.res)) return;
+      if (!RESOURCES.includes(d.res) || d.playerId == null) return;
+      const res = d.res as Resource;
       const n = Number(d.n) || 1;
-      const left = pendingGain.current[d.res as Resource] || 0;
-      pendingGain.current[d.res as Resource] = Math.max(0, left - n);
-      bump(d.res, n);
+      const pid = String(d.playerId);
+      const seat = gRef.current.players[pid];
+      const seatHex = seat ? PLAYER_COLORS[seat.color].hex : '#FFFFFF';
+      if (pid === String(me) && !spectator) {
+        const cell = document.querySelector(`.hand .card[data-res="${res}"]`);
+        const landed = () => {
+          // Only bump what the fallback timer hasn't bumped yet
+          const left = pendingGain.current[res] || 0;
+          const k = Math.min(n, left);
+          pendingGain.current[res] = left - k;
+          bump(res, k);
+          if (k > 0 && Date.now() - lastCoin.current > 110) {
+            lastCoin.current = Date.now();
+            sfx.coin(0);
+          }
+        };
+        if (cell && d.x != null) flyChip(res, seatHex, d.x, d.y, d.size, cell, false, landed);
+        else landed();
+      } else {
+        const card = document.querySelector(`.players .player[data-pid="${pid}"] .avatar`);
+        if (card && d.x != null) flyChip(res, seatHex, d.x, d.y, (d.size || 28) * 0.7, card, true, () => {});
+      }
     };
     window.addEventListener('uni:income', on);
     return () => window.removeEventListener('uni:income', on);
-  }, [me, bump]);
+  }, [me, bump, spectator]);
   useEffect(() => {
     if (!Object.keys(gains).length) return;
     const t = setTimeout(() => setGains((g) => Object.fromEntries(Object.entries(g).filter(([, v]) => Date.now() - v!.key < 1200))), 1250);
@@ -280,16 +379,15 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           const mine: Hand | undefined = e.data?.gains?.[me];
           if (mine && handSize(mine) > 0) {
             noGainCheck.current = null;
-            setTimeout(() => sfx.coin(0), 350);
-            // Fallback when the board never reports the chip landing: bump after the flight would have ended.
+            // Fallback when the board never hands a chip over (hidden tab, lost frame): bump after every flight would have landed.
             for (const r of RESOURCES) if (mine[r]) pendingGain.current[r] = (pendingGain.current[r] || 0) + mine[r];
             setTimeout(() => {
               for (const r of RESOURCES) {
                 const n = pendingGain.current[r] || 0;
-                if (n > 0) bump(r, n);
+                if (n > 0) (bump(r, n), sfx.coin(0));
                 pendingGain.current[r] = 0;
               }
-            }, 1700);
+            }, 2600);
           }
           break;
         }
@@ -401,6 +499,17 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   const counterLive = counterFor && G.stage === 'main' && G.offers.some((o) => o.id === counterFor.id) ? counterFor : null;
+  // Pause a bot sheet's clock while you point at it or write a counter to it (bot side caps the pause at 15 s)
+  const [hoverOffer, setHoverOffer] = useState<number | null>(null);
+  const heldId = counterLive?.id ?? hoverOffer;
+  useEffect(() => {
+    if (heldId == null) return;
+    setOfferHold(heldId, true);
+    return () => setOfferHold(heldId, false);
+  }, [heldId]);
+  useEffect(() => {
+    if (hoverOffer != null && !G.offers.some((o) => o.id === hoverOffer)) setHoverOffer(null);
+  }, [G.offers, hoverOffer]);
   const counterExpired = !!counterFor && !counterLive;
   const myOffers = G.offers.filter((o) => o.from === me);
   const counters = G.offers.filter((o) => o.to === me && o.counterTo != null);
@@ -601,15 +710,30 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     else if (k === '4' && can.rd) (sfx.click(), moves.buyRD());
   };
   useEffect(() => {
+    // Window level, capture phase: shortcuts work wherever focus is, except while typing in a text field.
+    const typing = (t: HTMLElement | null) =>
+      !!t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || (t.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'range', 'submit'].includes((t as HTMLInputElement).type)));
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey || t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA') return;
-      // Space/Enter on a focused button would click it too: let our shortcut win
-      if ((e.key === ' ' || e.key === 'Enter') && t?.tagName === 'BUTTON' && !t.closest('.modal')) t.blur();
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || typing(t)) return;
+      // Space/Enter on a focused button would click it too: let our shortcut win (modals keep normal buttons)
+      if ((e.key === ' ' || e.key === 'Enter') && t?.tagName === 'BUTTON' && !t.closest('.modal')) {
+        e.preventDefault();
+        t.blur();
+      }
       keyRef.current?.(e);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // A mouse click shouldn't leave focus parked on a HUD button (it would swallow the next Space)
+    const onClick = (e: MouseEvent) => {
+      const b = (e.target as HTMLElement | null)?.closest?.('button');
+      if (b && e.detail > 0 && !b.closest('.modal')) setTimeout(() => b.blur(), 0);
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('click', onClick, true);
+    };
   }, []);
 
   if (!my) return null;
@@ -621,6 +745,11 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   const speedBtn = props.solo && (
     <button className="btn ghost" title="Bot speed" onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(getSpeed() as any) + 1) % SPEEDS.length])}>
       Bots {getSpeed()}x
+    </button>
+  );
+  const autoRollBtn = (
+    <button className={`btn ghost ${autoRoll ? 'on' : ''}`} aria-pressed={autoRoll} title="Roll for me at the start of my quarter" onClick={() => setAutoRoll(!autoRoll)}>
+      Auto-roll {autoRoll ? 'on' : 'off'}
     </button>
   );
   const inSetup = G.stage.startsWith('setup');
@@ -665,11 +794,18 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           .map((o) => {
             const canPay = canAfford(my.hand, o.want);
             return (
-              <div key={o.id} className="offer" style={{ ['--pc' as any]: PLAYER_COLORS[G.players[o.from].color].hex }}>
+              <div
+                key={o.id}
+                className={`offer ${hoverOffer === o.id ? 'held' : ''}`}
+                style={{ ['--pc' as any]: PLAYER_COLORS[G.players[o.from].color].hex }}
+                onPointerEnter={() => setHoverOffer(o.id)}
+                onPointerDown={() => setHoverOffer(o.id)}
+                onPointerLeave={(e) => e.pointerType === 'mouse' && setHoverOffer((h) => (h === o.id ? null : h))}
+              >
                 <div className="offer-head">
                   <Avatar G={G} pid={o.from} size={26} /> {G.players[o.from].name} sends a term sheet
                 </div>
-                {G.players[o.from].isBot && <div className="offer-clock" title="Answer before the offer expires" style={{ animationDuration: `${HUMAN_OFFER_WINDOW_MS}ms` }} />}
+                {G.players[o.from].isBot && <div className="offer-clock" title="Paused while you're on it" style={{ animationDuration: `${HUMAN_OFFER_WINDOW_MS}ms` }} />}
                 <div className="offer-body">
                   <span>You get</span> <CostRow cost={o.give} />
                   <span>You give</span> <CostRow cost={o.want} />
@@ -793,7 +929,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   return (
     <div className={`game ${isMyTurn ? 'my-turn' : ''} ${phone ? 'phone' : ''}`} style={{ ['--dock-h' as any]: `${dockH}px` }}>
       <div className="board-wrap">
-        <Board3D G={G} pick={pick} fx={G.fx} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} />
+        <Board3D G={G} pick={pick} fx={G.fx} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={phone || isTouch} />
       </div>
       <button className="recenter" style={{ bottom: dockH + 4, right: phone ? 10 : inset.right + 4 }} onClick={() => setRecenterKey((k) => k + 1)} title="Recenter the board" aria-label="Recenter the board">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
@@ -818,8 +954,12 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         <div className="top-actions">
           {phone ? (
             <>
-              <button className="btn ghost icon tap" aria-label="Log" onClick={() => setLogOpen(!logOpen)}>
-                ☰
+              <button className={`btn ghost icon tap log-btn ${logOpen ? 'on' : ''}`} aria-label={logUnread ? 'Game log (new activity)' : 'Game log'} aria-pressed={logOpen} onClick={() => setLogOpen(!logOpen)}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 5h16v11H9l-5 4z" />
+                  <path d="M8 9h8M8 12.5h5" />
+                </svg>
+                {logUnread && <i className="dot" />}
               </button>
               <button className="btn ghost icon tap" aria-label="More" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
                 ⋯
@@ -834,6 +974,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   <button className="btn ghost" onClick={toggleMute}>
                     {muted ? '🔇 Sound off' : '🔊 Sound on'}
                   </button>
+                  {autoRollBtn}
                   <button className="btn ghost" onClick={() => (spectator || ctx.gameover ? onExit() : setLeaveOpen(true))}>
                     Leave game
                   </button>
@@ -848,6 +989,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                 </button>
               )}
               {speedBtn}
+              {!spectator && autoRollBtn}
               <button className="btn ghost" onClick={() => setRulesOpen(true)}>
                 Rules
               </button>
@@ -898,6 +1040,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           return (
             <div
               key={pid}
+              data-pid={pid}
               className={`player ${ctx.currentPlayer === pid ? 'active' : ''} ${pid === me ? 'me' : ''} ${chipOpen === pid ? 'open' : ''}`}
               style={{ ['--pc' as any]: col.hex, ['--pt' as any]: col.text }}
               onClick={phone ? () => setChipOpen(chipOpen === pid ? null : pid) : undefined}
@@ -955,24 +1098,30 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
 
       <footer className={`dock ${inSetup ? 'setup' : ''}`} ref={dockRef}>
         <div className="hand-wrap">
-          <div className={`hand ${tradeOpen ? 'pickable' : ''} ${handNone ? 'none' : ''}`} key={handNone} aria-label="Your cards">
+          <div className={`hand ${tradeOpen || burnNeed ? 'pickable' : ''} ${burnNeed ? 'burning' : ''} ${handNone ? 'none' : ''}`} key={handNone} aria-label="Your cards">
             {RESOURCES.map((r) => {
               const g = gains[r];
+              const left = my.hand[r] - (burnNeed ? burnSel[r] : 0);
               return (
                 <button
                   key={r}
                   type="button"
-                  className={`card ${my.hand[r] ? '' : 'zero'} ${g ? 'bump' : ''}`}
+                  data-res={r}
+                  className={`card ${left ? '' : 'zero'} ${g ? 'bump' : ''}`}
                   style={{ ['--c' as any]: SECTOR_COLOR[r] }}
-                  tabIndex={tradeOpen ? 0 : -1}
-                  title={tradeOpen ? `Add 1 ${RESOURCE_LABEL[r]} to what you give` : RESOURCE_LABEL[r]}
+                  tabIndex={tradeOpen || burnNeed ? 0 : -1}
+                  title={burnNeed ? `Burn 1 ${RESOURCE_LABEL[r]}` : tradeOpen ? `Add 1 ${RESOURCE_LABEL[r]} to what you give` : RESOURCE_LABEL[r]}
                   onClick={() => {
+                    if (burnNeed) {
+                      if (burnSel[r] < my.hand[r] && handSize(burnSel) < burnNeed) setBurnSel({ ...burnSel, [r]: burnSel[r] + 1 });
+                      return;
+                    }
                     if (!tradeOpen || counterFor) return;
                     if (tradeGive[r] < my.hand[r]) setTradeGive({ ...tradeGive, [r]: tradeGive[r] + 1 });
                   }}
                 >
                   <span className="card-ico"><ResIcon r={r} size={phone ? 22 : 30} /></span>
-                  <span className="card-n" key={`n${g?.key ?? 0}`}>{my.hand[r]}</span>
+                  <span className="card-n" key={`n${g?.key ?? 0}`}>{left}</span>
                   <span className="card-l">{RESOURCE_LABEL[r]}</span>
                   {hints && <span className="card-classic">{CLASSIC_LABEL[r]}</span>}
                   {g && (
@@ -1001,16 +1150,17 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         </div>
 
         <div className="center">
-          {!inSetup && (
-            <div className={`dice ${G.dice ? '' : 'stale'}`} title={dice ? `Rolled ${dice[0] + dice[1]}` : 'No roll yet'} aria-label={dice ? `Dice: ${dice[0]} and ${dice[1]}, total ${dice[0] + dice[1]}` : 'Dice'}>
+          {!inSetup && !(phone && mode) && (
+            <div className={`dice ${G.dice ? '' : 'stale'} ${rolling ? 'rolling' : ''}`} title={dice ? `Rolled ${dice[0] + dice[1]}` : 'No roll yet'} aria-label={dice ? `Dice: ${dice[0]} and ${dice[1]}, total ${dice[0] + dice[1]}` : 'Dice'}>
               <Die v={dice ? dice[0] : 0} rolling={rolling} />
-              <span className={`total ${dice && dice[0] + dice[1] === 7 ? 'seven' : ''}`} key={rolling ? 'r' : 's'}>
-                {rolling ? '·' : dice ? dice[0] + dice[1] : '–'}
+              {/* the total lands (with a pop) the moment the tumble ends, and stays for the whole quarter */}
+              <span className={`total ${dice && dice[0] + dice[1] === 7 ? 'seven' : ''} ${rolling ? 'hidden' : ''} ${!dice ? 'none' : ''}`} key={rolling ? 'r' : `s${dice ? dice[0] * 10 + dice[1] : 0}`}>
+                {rolling ? '' : dice ? dice[0] + dice[1] : '–'}
               </span>
               <Die v={dice ? dice[1] : 0} rolling={rolling} />
             </div>
           )}
-          <div className="act">
+          <div className={`act ${phone && mode ? 'building' : ''}`}>
             <div className="prompt" title={prompt}>
               <span className="prompt-t">{prompt}</span>
             </div>
@@ -1025,7 +1175,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   🎲 Roll {kbd('Space')}
                 </button>
               )}
-              {canEnd && (
+              {canEnd && !(phone && mode) && (
                 <button className="btn primary big tap" onClick={endQuarter}>
                   End quarter {kbd('Space')}
                 </button>
@@ -1036,7 +1186,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
 
         <div className="builds">
           <BuildBtn label="Feature" k={kbd('1')} cost={COSTS.feature} active={mode === 'feature'} enabled={can.feature} left={my.piecesLeft.feature} hint={need('feature')} onClick={() => toggleMode('feature')} />
-          <BuildBtn label="Funding" k={kbd('2')} cost={COSTS.funding} active={mode === 'funding'} enabled={can.funding} left={my.piecesLeft.funding} hint={need('funding') ?? (canBuild('funding') && fundingSpots === 0 ? 'No spot: extend with Features' : undefined)} onClick={() => toggleMode('funding')} />
+          <BuildBtn label="Funding" k={kbd('2')} cost={COSTS.funding} active={mode === 'funding'} enabled={can.funding} left={my.piecesLeft.funding} hint={need('funding') ?? (canBuild('funding') && fundingSpots === 0 ? (phone ? 'No open spot' : 'No spot: extend with Features') : undefined)} onClick={() => toggleMode('funding')} />
           <BuildBtn label="Unicorn" k={kbd('3')} cost={COSTS.unicorn} active={mode === 'unicorn'} enabled={can.unicorn} left={my.piecesLeft.unicorn} hint={need('unicorn')} onClick={() => toggleMode('unicorn')} />
           <BuildBtn label="R&D card" k={kbd('4')} cost={COSTS.rd} enabled={can.rd} left={G.deck.length} hint={need('rd')} onClick={() => (sfx.click(), moves.buyRD())} />
           <button className={`btn trade-btn ${tradeOpen ? 'active' : ''}`} disabled={!canTrade} onClick={() => (tradeOpen ? setTradeOpen(false) : openTrade())}>
@@ -1057,7 +1207,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         </div>
       )}
 
-      {G.stage === 'discard' && G.discardPending[me] > 0 && <DiscardModal hand={my.hand} need={G.discardPending[me]} onDone={(h) => moves.discard(h)} />}
+      {burnNeed > 0 && <DiscardSheet hand={my.hand} need={burnNeed} sel={burnSel} setSel={setBurnSel} onDone={(h) => moves.discard(h)} />}
       {isMyTurn && G.stage === 'steal' && (
         <Modal title="Data Breach" onClose={undefined}>
           <p>Pick a player on that tile to steal 1 random card from.</p>
@@ -1198,13 +1348,18 @@ function Stepper({ r, value, max, onChange }: { r: Resource; value: number; max:
   );
 }
 
-function DiscardModal({ hand, need, onDone }: { hand: Hand; need: number; onDone: (h: Hand) => void }) {
-  const [sel, setSel] = useState<Hand>(emptyHand());
+/** Burn Rate picker, docked just above your hand (no backdrop) so the board stays in view; hand taps add to it. */
+function DiscardSheet({ hand, need, sel, setSel, onDone }: { hand: Hand; need: number; sel: Hand; setSel: (h: Hand) => void; onDone: (h: Hand) => void }) {
   const n = handSize(sel);
   return (
-    <Modal title="Burn Rate">
-      <p>A 7 was rolled and you hold more than 7 cards. Discard {need}.</p>
-      <div className="steppers">
+    <div className="discard-sheet" role="dialog" aria-label="Burn Rate">
+      <div className="ds-head">
+        <b>Burn Rate</b>
+        <span className="muted">
+          A 7 was rolled: discard {need} (tap your cards or use the steppers). <b className="ds-count">{n}/{need}</b>
+        </span>
+      </div>
+      <div className="steppers ds-steppers">
         {RESOURCES.map((r) => (
           <Stepper key={r} r={r} value={sel[r]} max={Math.min(hand[r], sel[r] + need - n)} onChange={(v) => setSel({ ...sel, [r]: v })} />
         ))}
@@ -1212,7 +1367,7 @@ function DiscardModal({ hand, need, onDone }: { hand: Hand; need: number; onDone
       <button className="btn primary big wide" disabled={n !== need} onClick={() => onDone(sel)}>
         {n === need ? `Discard ${need}` : `Pick ${need - n} more`}
       </button>
-    </Modal>
+    </div>
   );
 }
 

@@ -49,3 +49,7 @@ export const getSpeed = () => {
   return (SPEEDS as readonly number[]).includes(n) ? n : gamesPlayed() >= 1 ? 2 : 1;
 };
 export const setSpeed = (n: number) => (set('unicornist.speed', String(n)), notify());
+
+// ---- auto-roll at the start of your quarter (off by default) ----
+export const getAutoRoll = () => get('unicornist.autoRoll') === '1';
+export const setAutoRoll = (on: boolean) => (set('unicornist.autoRoll', on ? '1' : '0'), notify());

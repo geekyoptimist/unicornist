@@ -35,7 +35,10 @@ interface MarkerMats {
   halo: THREE.MeshBasicMaterial;
   ghost: THREE.MeshStandardMaterial;
   ghostHover: THREE.MeshStandardMaterial;
+  /** Phones: an outline in the builder's colour around a solid white bar (much easier to spot than the ghost). */
+  outline: THREE.MeshBasicMaterial;
 }
+const bigFillMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.95, depthWrite: false });
 const sets = new Map<string, MarkerMats>();
 function matsFor(color: string): MarkerMats {
   let s = sets.get(color);
@@ -45,6 +48,7 @@ function matsFor(color: string): MarkerMats {
       halo: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false }),
       ghost: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.45, depthWrite: false }),
       ghostHover: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.6, depthWrite: false, emissive: color, emissiveIntensity: 0.25 }),
+      outline: new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, depthWrite: false }),
     };
     sets.set(color, s);
   }
@@ -64,6 +68,7 @@ function pulse(time: number) {
     s.halo.opacity = REDUCED_MOTION ? 0.25 : 0.55 * (1 - phase);
     s.ghost.opacity = 0.48 + 0.24 * breath;
   }
+  bigFillMat.opacity = REDUCED_MOTION ? 0.95 : 0.72 + 0.28 * breath;
 }
 const haloScale = () => (REDUCED_MOTION ? 0.3 : 0.2 + 0.2 * (1 - (1 - phase) * (1 - phase)));
 
@@ -89,12 +94,19 @@ function useHover() {
   return [hover, handlers] as const;
 }
 
-const pickHandler = (onPick: () => void) => (e: ThreeEvent<MouseEvent>) => {
-  e.stopPropagation();
-  onPick();
-};
+const pickHandler = (onPick?: () => void) =>
+  onPick
+    ? (e: ThreeEvent<MouseEvent>) => {
+        e.stopPropagation();
+        onPick();
+      }
+    : undefined;
 
-export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF' }: { x: number; z: number; onPick: () => void; kind?: 'funding' | 'unicorn'; color?: string }) {
+/**
+ * `onPick` is optional: on phones the board resolves taps to the nearest target itself (see Board3D `snap`),
+ * and `big` scales the visible marker up so it reads on a ~340 px wide board.
+ */
+export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF', big }: { x: number; z: number; onPick?: () => void; kind?: 'funding' | 'unicorn'; color?: string; big?: boolean }) {
   const m = matsFor(color);
   const [hover, handlers] = useHover();
   const halo = useRef<THREE.Mesh>(null);
@@ -104,7 +116,7 @@ export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF' }: { x: num
   useFrame(({ clock }) => {
     pulse(clock.elapsedTime);
     if (halo.current) halo.current.scale.setScalar(upgrade ? haloScale() * 1.6 + 0.05 : haloScale());
-    if (breathe.current) breathe.current.scale.setScalar(hover ? 1.15 : 1 + 0.06 * Math.sin(phase * Math.PI * 2));
+    if (breathe.current) breathe.current.scale.setScalar((big && !upgrade ? 1.5 : 1) * (hover ? 1.15 : 1 + 0.06 * Math.sin(phase * Math.PI * 2)));
     if (bob.current) bob.current.position.y = 0.75 + (REDUCED_MOTION ? 0 : Math.sin(clock.elapsedTime * 2.4) * 0.05);
   });
 
@@ -147,7 +159,7 @@ export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF' }: { x: num
   );
 }
 
-export function EdgeMarker({ x, z, angle, len, onPick, color = '#FFFFFF' }: { x: number; z: number; angle: number; len: number; onPick: () => void; color?: string }) {
+export function EdgeMarker({ x, z, angle, len, onPick, color = '#FFFFFF', big }: { x: number; z: number; angle: number; len: number; onPick?: () => void; color?: string; big?: boolean }) {
   const m = matsFor(color);
   const [hover, handlers] = useHover();
   const ref = useRef<THREE.Group>(null);
@@ -157,13 +169,14 @@ export function EdgeMarker({ x, z, angle, len, onPick, color = '#FFFFFF' }: { x:
     if (!g) return;
     g.position.y = ROAD_R * 0.92 + (hover ? 0.07 : 0.02);
     const s = hover ? 1.06 : 1;
-    g.scale.set(((len * 0.78) / ROAD_LEN) * s, s, s);
+    const k = big ? 1.5 : 1; // thicker on phones
+    g.scale.set(((len * 0.78) / ROAD_LEN) * s, s * k, s * k);
   });
   return (
     <group position={[x, TOP, z]} rotation={[0, angle, 0]} {...handlers} onClick={pickHandler(onPick)}>
       <group ref={ref} position={[0, ROAD_R, 0]}>
-        <mesh geometry={ROAD.colour} material={hover ? m.ghostHover : m.ghost} renderOrder={5} />
-        <mesh geometry={roadOutline} material={hover ? hoverOutlineMat : outlineMat} renderOrder={4} />
+        <mesh geometry={ROAD.colour} material={hover ? m.ghostHover : big ? bigFillMat : m.ghost} renderOrder={5} />
+        <mesh geometry={roadOutline} material={hover ? hoverOutlineMat : big ? m.outline : outlineMat} renderOrder={4} />
       </group>
       <mesh geometry={eHitGeom} material={hitMat} position={[0, 0.2, 0]} scale={[len, 1, 1]} />
     </group>

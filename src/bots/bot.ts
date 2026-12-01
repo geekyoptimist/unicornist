@@ -24,6 +24,32 @@ import { PERSONA_BY_ID, Persona } from './founders';
  * bar uses this value too. Only the bot's first sheet of a quarter waits for humans at all.
  */
 export const HUMAN_OFFER_WINDOW_MS = 6000;
+/** A human pointing at (or countering) a bot's sheet pauses its clock, but never for more than this in total. */
+export const OFFER_HOLD_MAX_MS = 15000;
+
+// Holds live in this module, so they only reach bots running in the same page (solo and hosted bots).
+const holds = new Map<number, { since: number | null; total: number }>();
+/** The UI calls this while the pointer is over a bot's term sheet, or while a counter to it is open. */
+export function setOfferHold(offerId: number, on: boolean, now = Date.now()) {
+  let h = holds.get(offerId);
+  if (!h) {
+    if (!on) return;
+    h = { since: null, total: 0 };
+    holds.set(offerId, h);
+    if (holds.size > 50) holds.delete(holds.keys().next().value as number);
+  }
+  if (on && h.since == null) h.since = now;
+  else if (!on && h.since != null) {
+    h.total += now - h.since;
+    h.since = null;
+  }
+}
+/** How long a sheet's clock has been paused so far (capped at OFFER_HOLD_MAX_MS). */
+export function offerHeldMs(offerId: number, now = Date.now()) {
+  const h = holds.get(offerId);
+  if (!h) return 0;
+  return Math.min(OFFER_HOLD_MAX_MS, h.total + (h.since != null ? now - h.since : 0));
+}
 
 export interface BotAction {
   move: string;
@@ -417,7 +443,7 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       // Humans get a short window (the UI shows a countdown), and only for the first sheet of the quarter;
       // bots answer within a few steps. Close as soon as everyone who could answer has.
       const humanPending = mem.offersSent <= 1 && open.some((p) => !G.players[p].isBot);
-      if (open.length && ((botsPending && mem.waitSteps < 4) || (humanPending && Date.now() - mem.waitStart < HUMAN_OFFER_WINDOW_MS))) return null;
+      if (open.length && ((botsPending && mem.waitSteps < 4) || (humanPending && Date.now() - mem.waitStart - offerHeldMs(o.id) < HUMAN_OFFER_WINDOW_MS))) return null;
       mem.waitingOffer = null;
       return { move: 'cancelOffer', args: [o.id] };
     }

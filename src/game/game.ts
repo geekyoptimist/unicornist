@@ -87,6 +87,12 @@ function fx(G: G, e: Omit<FxEvent, 'seq'>) {
 }
 
 const nameOf = (G: G, pid: string) => G.players[pid]?.name ?? `Player ${Number(pid) + 1}`;
+/** Log text only: a seat named "You" (the solo default) reads "You ship", not "You ships". */
+const isYou = (G: G, pid: string) => nameOf(G, pid) === 'You';
+/** "<name> <verb>", with the verb agreeing with "You". */
+const says = (G: G, pid: string, s3: string, base: string) => `${nameOf(G, pid)} ${isYou(G, pid) ? base : s3}`;
+const vb = (G: G, pid: string, s3: string, base: string) => (isYou(G, pid) ? base : s3);
+const possessive = (G: G, pid: string) => (isYou(G, pid) ? 'your' : `${nameOf(G, pid)}'s`);
 
 function handText(h: Hand) {
   return RESOURCES.filter((r) => h[r] > 0)
@@ -128,7 +134,7 @@ function checkWin(G: G, pid: string) {
   if (valuation(G, pid, true) >= G.options.target) {
     G.winner = pid;
     G.stage = 'over';
-    log(G, pid, `${nameOf(G, pid)} IPOs at a $${valuation(G, pid) / 10}B valuation!`, 'win');
+    log(G, pid, `${says(G, pid, 'IPOs', 'IPO')} at a $${valuation(G, pid) / 10}B valuation!`, 'win');
     fx(G, { type: 'ipo', pid });
   }
 }
@@ -137,7 +143,7 @@ function afterChainChange(G: G) {
   const res = updatePMF(G);
   if (res.changed) {
     if (res.holder) {
-      log(G, res.holder, `${nameOf(G, res.holder)} hits PMF with a ${G.pmf.length}-Feature chain (+$200M).`, 'build');
+      log(G, res.holder, `${says(G, res.holder, 'hits', 'hit')} PMF with a ${G.pmf.length}-Feature chain (+$200M).`, 'build');
       fx(G, { type: 'bonus', pid: res.holder, data: { bonus: 'pmf' } });
     } else log(G, null, 'PMF goes back to the middle.');
   }
@@ -200,7 +206,6 @@ function enterDiscardOrHack(G: G) {
   }
   if (Object.keys(G.discardPending).length) {
     G.stage = 'discard';
-    log(G, null, `Burn Rate: ${Object.keys(G.discardPending).map((p) => `${nameOf(G, p)} discards ${G.discardPending[p]}`).join(', ')}.`, 'hack');
     fx(G, { type: 'burn', data: { ...G.discardPending } });
   } else startHackMove(G, 'main');
 }
@@ -214,7 +219,7 @@ function doSteal(G: G, pid: string, victim: string, random: any) {
   vh[r] -= 1;
   G.players[pid].hand[r] += 1;
   G.stats[victim].hacked += 1;
-  log(G, pid, `${nameOf(G, pid)} breaches ${nameOf(G, victim)} and steals a card.`, 'hack');
+  log(G, pid, `${says(G, pid, 'breaches', 'breach')} ${nameOf(G, victim)} and ${vb(G, pid, 'steals', 'steal')} a card.`, 'hack');
   fx(G, { type: 'steal', pid, data: { victim, res: r } });
 }
 
@@ -365,9 +370,9 @@ export const Unicornist: Game<G, any, SetupData> = {
           p.hand[s] += 1;
           G.bank[s] -= 1;
         }
-        log(G, playerID, `${p.name} raises a second Funding and collects ${handText(got) || 'nothing'}.`, 'build');
+        log(G, playerID, `${says(G, playerID, 'raises', 'raise')} a second Funding and ${vb(G, playerID, 'collects', 'collect')} ${handText(got) || 'nothing'}.`, 'build');
         fx(G, { type: 'revenue', data: { roll: 0, hits: G.board.vertices[vid].hexes.filter((h) => G.board.hexes[h].sector !== 'saturated').map((h) => ({ hex: h, pid: playerID, res: G.board.hexes[h].sector, n: 1 })), gains: { [playerID]: got } } });
-      } else log(G, playerID, `${p.name} places a Funding.`, 'build');
+      } else log(G, playerID, `${says(G, playerID, 'places', 'place')} a Funding.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'funding', vertex: vid } });
     },
 
@@ -376,7 +381,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (!G.board.edges[eid] || !featureEdgeLegal(G, playerID, eid, G.setupLastVertex)) return INVALID_MOVE;
       G.features[eid] = playerID;
       G.players[playerID].piecesLeft.feature -= 1;
-      log(G, playerID, `${nameOf(G, playerID)} ships a Feature.`, 'build');
+      log(G, playerID, `${says(G, playerID, 'ships', 'ship')} a Feature.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
       G.setupIndex += 1;
       G.setupLastVertex = null;
@@ -401,13 +406,13 @@ export const Unicornist: Game<G, any, SetupData> = {
         const total = d[0] + d[1];
         fx(G, { type: 'roll', pid: playerID, data: { dice: d, total } });
         if (total === 7) {
-          log(G, playerID, `🎲 ${nameOf(G, playerID)} rolls 7: Burn Rate and the Hack.`, 'roll');
+          log(G, playerID, `🎲 ${says(G, playerID, 'rolls', 'roll')} 7: Burn Rate and the Hack.`, 'roll');
           enterDiscardOrHack(G);
         } else {
           const notes: [string, LogEntry['kind']][] = [];
           const summary = produce(G, total, notes);
           // One grouped line per roll, then any Hack or bank notes it caused
-          log(G, playerID, `🎲 ${nameOf(G, playerID)} rolls ${total} → ${summary}`, 'roll');
+          log(G, playerID, `🎲 ${says(G, playerID, 'rolls', 'roll')} ${total} → ${summary}`, 'roll');
           notes.forEach(([t, k]) => log(G, null, t, k));
           G.stage = 'main';
         }
@@ -423,7 +428,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (handSize(c) !== need || !canAfford(G.players[playerID].hand, c)) return INVALID_MOVE;
       pay(G.players[playerID].hand, c, G.bank);
       delete G.discardPending[playerID];
-      log(G, playerID, `${nameOf(G, playerID)} burns ${need} cards.`);
+      log(G, playerID, `Burn Rate: ${says(G, playerID, 'burns', 'burn')} ${need} cards (${handText(c)}).`, 'hack');
       if (!Object.keys(G.discardPending).length) startHackMove(G, 'main');
     },
 
@@ -434,7 +439,7 @@ export const Unicornist: Game<G, any, SetupData> = {
         G.hack = hexId;
         fx(G, { type: 'hack', pid: playerID, data: { hex: hexId } });
         const hex = G.board.hexes[hexId];
-        log(G, playerID, `${nameOf(G, playerID)} sends the Hack to ${hex.demand ? `the ${hex.demand} on the ${SECTOR_LABEL[hex.sector]} tile` : 'the Empty tile'}.`, 'hack');
+        log(G, playerID, `${says(G, playerID, 'sends', 'send')} the Hack to ${hex.demand ? `the ${hex.demand} on the ${SECTOR_LABEL[hex.sector]} tile` : 'the Empty tile'}.`, 'hack');
         const cands = stealCandidates(G, playerID, hexId);
         if (cands.length === 0) {
           G.stage = G.hackReturnStage;
@@ -473,7 +478,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       G.features[eid] = playerID;
       p.piecesLeft.feature -= 1;
       G.stats[playerID].built += 1;
-      log(G, playerID, `${p.name} ships a Feature.`, 'build');
+      log(G, playerID, `${says(G, playerID, 'ships', 'ship')} a Feature.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
       afterChainChange(G);
       checkWin(G, playerID);
@@ -488,7 +493,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       G.buildings[vid] = { owner: playerID, kind: 'funding' };
       p.piecesLeft.funding -= 1;
       G.stats[playerID].built += 1;
-      log(G, playerID, `${p.name} closes a Funding round (+$100M).`, 'build');
+      log(G, playerID, `${says(G, playerID, 'closes', 'close')} a Funding round (+$100M).`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'funding', vertex: vid } });
       afterChainChange(G); // a new building can cut a rival's chain
       checkWin(G, playerID);
@@ -504,7 +509,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       p.piecesLeft.unicorn -= 1;
       p.piecesLeft.funding += 1;
       G.stats[playerID].built += 1;
-      log(G, playerID, `${p.name} becomes a Unicorn (+$200M).`, 'build');
+      log(G, playerID, `${says(G, playerID, 'becomes', 'become')} a Unicorn (+$200M).`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'unicorn', vertex: vid } });
       checkWin(G, playerID);
     },
@@ -517,7 +522,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       const card = G.deck.pop()!;
       p.rd.push({ type: card, bought: G.turn });
       p.rdCount = p.rd.length;
-      log(G, playerID, `${p.name} funds an R&D project.`, 'rd');
+      log(G, playerID, `${says(G, playerID, 'funds', 'fund')} an R&D project.`, 'rd');
       fx(G, { type: 'rd', pid: playerID, data: { bought: true } });
       checkWin(G, playerID);
     },
@@ -538,7 +543,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           if (!canAfford(G.bank, need)) return INVALID_MOVE;
           pay(G.bank, need);
           for (const r of RESOURCES) p.hand[r] += need[r];
-          log(G, playerID, `${p.name} lands a Grant: ${handText(need)}.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'lands', 'land')} a Grant: ${handText(need)}.`, 'rd');
         } else if (type === 'takeover') {
           const r: Resource = args?.res;
           if (!RESOURCES.includes(r)) return INVALID_MOVE;
@@ -549,15 +554,15 @@ export const Unicornist: Game<G, any, SetupData> = {
             G.players[o].hand[r] = 0;
           }
           p.hand[r] += total;
-          log(G, playerID, `${p.name} launches a Hostile Takeover and takes ${total} ${RESOURCE_LABEL[r]}.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'launches', 'launch')} a Hostile Takeover and ${vb(G, playerID, 'takes', 'take')} ${total} ${RESOURCE_LABEL[r]}.`, 'rd');
         } else if (type === 'hackathon') {
           const remaining = p.piecesLeft.feature;
           if (remaining < 1 || legalFeatures(G, playerID).length < 1) return INVALID_MOVE;
           G.freeFeatures = Math.min(2, remaining);
-          log(G, playerID, `${p.name} runs a Hackathon: ${G.freeFeatures} free Feature${G.freeFeatures === 1 ? '' : 's'}.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'runs', 'run')} a Hackathon: ${G.freeFeatures} free Feature${G.freeFeatures === 1 ? '' : 's'}.`, 'rd');
         } else if (type === 'demoday') {
           G.demoDay = true;
-          log(G, playerID, `${p.name} nails Demo Day: Open Market trades are 2 for 1 this turn.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'nails', 'nail')} Demo Day: Open Market trades are 2 for 1 this turn.`, 'rd');
         } else if (type === 'pivot') {
           const a = Number(args?.a);
           const b = Number(args?.b);
@@ -568,13 +573,13 @@ export const Unicornist: Game<G, any, SetupData> = {
           const t = ha.demand;
           ha.demand = hb.demand;
           hb.demand = t;
-          log(G, playerID, `${p.name} pivots: swaps the ${hb.demand} and ${ha.demand}.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'pivots', 'pivot')}: ${vb(G, playerID, 'swaps', 'swap')} the ${hb.demand} and ${ha.demand}.`, 'rd');
         } else if (type === 'hacker') {
           p.hackersPlayed += 1;
-          log(G, playerID, `${p.name} plays a Hacker.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'plays', 'play')} a Hacker.`, 'rd');
           const bc = updateBoardControl(G);
           if (bc.changed && bc.holder) {
-            log(G, bc.holder, `${nameOf(G, bc.holder)} takes Board Control (+$200M).`, 'rd');
+            log(G, bc.holder, `${says(G, bc.holder, 'takes', 'take')} Board Control (+$200M).`, 'rd');
             fx(G, { type: 'bonus', pid: bc.holder, data: { bonus: 'board' } });
           }
           startHackMove(G, G.stage);
@@ -598,7 +603,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       G.bank[give] += rate;
       p.hand[get] += 1;
       G.bank[get] -= 1;
-      log(G, playerID, `${p.name} trades ${rate} ${RESOURCE_LABEL[give]} on the Open Market for 1 ${RESOURCE_LABEL[get]}.`, 'trade');
+      log(G, playerID, `${says(G, playerID, 'trades', 'trade')} ${rate} ${RESOURCE_LABEL[give]} on the Open Market for 1 ${RESOURCE_LABEL[get]}.`, 'trade');
       fx(G, { type: 'trade', pid: playerID, data: { bank: true } });
     },
 
@@ -612,7 +617,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (G.offers.filter((o) => o.from === playerID).length >= 3) G.offers.shift();
       const id = G.nextOfferId++;
       G.offers.push({ id, from: playerID, to: 'all', give: g, want: w, responses: {} });
-      log(G, playerID, `${nameOf(G, playerID)} offers ${handText(g)} for ${handText(w)}.`, 'trade');
+      log(G, playerID, `${says(G, playerID, 'offers', 'offer')} ${handText(g)} for ${handText(w)}.`, 'trade');
     },
 
     respondOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
@@ -634,7 +639,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       base.responses[playerID] = 'decline';
       const id = G.nextOfferId++;
       G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId });
-      log(G, playerID, `${nameOf(G, playerID)} counters: ${handText(g)} for ${handText(w)}.`, 'trade');
+      log(G, playerID, `${says(G, playerID, 'counters', 'counter')}: ${handText(g)} for ${handText(w)}.`, 'trade');
     },
 
     /** The active player closes a deal: with an accepter of their own offer, or by accepting a counter. */
@@ -662,7 +667,7 @@ export const Unicornist: Game<G, any, SetupData> = {
         }
         G.stats[giver].trades += 1;
         G.stats[taker].trades += 1;
-        log(G, playerID, `B2B Deal: ${nameOf(G, giver)} gives ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
+        log(G, playerID, `B2B Deal: ${says(G, giver, 'gives', 'give')} ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
         fx(G, { type: 'trade', pid: playerID, data: { a: giver, b: taker } });
         clearOffers(G);
       },
@@ -674,8 +679,8 @@ export const Unicornist: Game<G, any, SetupData> = {
       const o = G.offers.find((x) => x.id === offerId);
       if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
       G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
-      if (o.from === playerID && o.to === 'all') log(G, playerID, `${nameOf(G, playerID)} withdraws the term sheet.`, 'trade');
-      else if (o.to === playerID) log(G, playerID, `${nameOf(G, playerID)} declines ${nameOf(G, o.from)}'s counter.`, 'trade');
+      if (o.from === playerID && o.to === 'all') log(G, playerID, `${says(G, playerID, 'withdraws', 'withdraw')} the term sheet.`, 'trade');
+      else if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
     },
 
     endTurn: ({ G, ctx, playerID, events }: MoveCtx) => {

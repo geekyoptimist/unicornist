@@ -63,16 +63,23 @@ const RISE_T = 0.65 * (REDUCED_MOTION ? 0.6 : 1);
 const RISE = REDUCED_MOTION ? 0.4 : 0.95;
 const SIZE = 0.68;
 
+// scratch vectors for the hand-off projection (no per-frame allocation)
+const _p = new THREE.Vector3();
+const _cam = new THREE.Vector3();
+
 /**
  * A resource chip that pops out of the producing tile and rises (~650ms). When it finishes it fires
- * `window` CustomEvent 'uni:income' {res, n, playerId} so the HUD can bump the matching hand cell.
+ * `window` CustomEvent 'uni:income' {res, n, playerId, x, y, size}: (x, y) is the chip's on-screen centre
+ * in CSS px and `size` its on-screen diameter, so the HUD can fly a DOM copy of it into the hand from there.
+ * Chips with an earner don't fade: the DOM copy takes over exactly where the sprite stops.
  */
 export function FloaterSprite({ f, onDone }: { f: Floater; onDone: () => void }) {
   const ref = useRef<THREE.Sprite>(null);
   const mat = useRef<THREE.SpriteMaterial>(null);
   const t = useRef(-f.delay);
   const done = useRef(false);
-  useFrame((_, rawDt) => {
+  const handoff = f.pid != null;
+  useFrame(({ camera, gl }, rawDt) => {
     t.current += Math.min(rawDt, 1 / 20);
     const s = ref.current;
     if (!s || !mat.current || done.current) return;
@@ -87,10 +94,19 @@ export function FloaterSprite({ f, onDone }: { f: Floater; onDone: () => void })
     const sc = SIZE * pop * (1 - 0.12 * k);
     s.scale.set(sc, sc, sc);
     s.position.set(f.x, TOP + 0.45 + RISE * easeOutCubic(k), f.z);
-    mat.current.opacity = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
+    mat.current.opacity = handoff || k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
     if (k >= 1) {
       done.current = true;
-      window.dispatchEvent(new CustomEvent('uni:income', { detail: { res: f.res, n: f.n, playerId: f.pid } }));
+      s.visible = false;
+      // Project the chip's centre (and its size) to CSS px for the HUD's flight into the hand.
+      const r = gl.domElement.getBoundingClientRect();
+      _p.copy(s.position).project(camera);
+      const x = r.left + ((_p.x + 1) / 2) * r.width;
+      const y = r.top + ((1 - _p.y) / 2) * r.height;
+      const dist = _cam.setFromMatrixPosition(camera.matrixWorld).distanceTo(s.position);
+      const fov = ((camera as THREE.PerspectiveCamera).fov ?? 38) * (Math.PI / 180);
+      const size = (sc / (2 * Math.tan(fov / 2) * dist)) * r.height;
+      window.dispatchEvent(new CustomEvent('uni:income', { detail: { res: f.res, n: f.n, playerId: f.pid, x, y, size } }));
       onDone();
     }
   });
