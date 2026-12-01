@@ -255,7 +255,7 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
           slot.set(h.hex, j + 1);
           add.push({
             key: `${e.seq}-${i}-${k}`,
-            x: hex.x + (j - (total - 1) / 2) * 0.34,
+            x: hex.x + (j - (total - 1) / 2) * 0.48,
             z: hex.y + 0.12,
             res: h.res,
             n: 1,

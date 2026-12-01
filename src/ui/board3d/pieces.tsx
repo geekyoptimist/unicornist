@@ -136,8 +136,8 @@ export const hornGeom = (() => {
   g.translate(0, 0.25, 0);
   return g;
 })();
-/** Horn leans toward the camera so its length reads from the board's high viewing angle. */
-export const HORN_TILT = 0.42;
+/** Horn leans back, square to the high camera, so its full length reads from above. */
+export const HORN_TILT = -0.5;
 const hornInk = hull(hornGeom, [0, 0, 0], 0.022);
 
 // ---------- Feature: a thick rounded bar ----------

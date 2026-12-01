@@ -17,14 +17,14 @@ const inkRingGeom = new THREE.RingGeometry(0.185, 0.215, 32).rotateX(-Math.PI / 
 const haloGeom = new THREE.RingGeometry(0.88, 1, 32).rotateX(-Math.PI / 2);
 const baseRingGeom = new THREE.RingGeometry(0.34, 0.41, 36).rotateX(-Math.PI / 2);
 const baseInkGeom = new THREE.RingGeometry(0.41, 0.435, 36).rotateX(-Math.PI / 2);
-const vHitGeom = new THREE.CylinderGeometry(0.4, 0.4, 0.7, 10);
-const eHitGeom = new THREE.BoxGeometry(0.62, 0.45, 0.4);
+const vHitGeom = new THREE.CylinderGeometry(0.46, 0.46, 0.7, 10); // neighbours are 1 apart: as big as it can be without overlap
+const eHitGeom = new THREE.BoxGeometry(0.64, 0.45, 0.46);
 const roadOutline = new THREE.CapsuleGeometry(ROAD_R + 0.03, ROAD_LEN - 2 * ROAD_R + 0.03, 3, 8).rotateZ(Math.PI / 2);
 
 // ---------- shared materials (one set per builder colour, pulsed once per frame) ----------
 
 const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-const whiteMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.6, depthWrite: false });
+const whiteMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.7, depthWrite: false });
 const inkMat = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.4, depthWrite: false });
 const hoverMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', depthWrite: false, transparent: true, opacity: 1 });
 const hoverOutlineMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', side: THREE.BackSide, depthWrite: false });
@@ -41,7 +41,7 @@ function matsFor(color: string): MarkerMats {
   let s = sets.get(color);
   if (!s) {
     s = {
-      ring: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false }),
+      ring: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92, depthWrite: false }),
       halo: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false }),
       ghost: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.45, depthWrite: false }),
       ghostHover: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.6, depthWrite: false, emissive: color, emissiveIntensity: 0.25 }),
@@ -62,7 +62,7 @@ function pulse(time: number) {
   const breath = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
   for (const s of sets.values()) {
     s.halo.opacity = REDUCED_MOTION ? 0.25 : 0.55 * (1 - phase);
-    s.ghost.opacity = 0.38 + 0.22 * breath;
+    s.ghost.opacity = 0.48 + 0.24 * breath;
   }
 }
 const haloScale = () => (REDUCED_MOTION ? 0.3 : 0.2 + 0.2 * (1 - (1 - phase) * (1 - phase)));

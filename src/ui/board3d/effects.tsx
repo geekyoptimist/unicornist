@@ -124,10 +124,10 @@ export function Effects() {
         const n = REDUCED_MOTION ? 5 : 10;
         for (let k = 0; k < n; k++) {
           const a = (k / n) * Math.PI * 2 + Math.random() * 0.5;
-          emit(cursor, s.x + Math.cos(a) * 0.14, s.y + 0.03, s.z + Math.sin(a) * 0.14, a, 0.9 + Math.random() * 0.5, 0.35 + Math.random() * 0.35, 0.32 + Math.random() * 0.12, 0.045 + Math.random() * 0.025, -2.5, pal[k % pal.length], m);
+          emit(cursor, s.x + Math.cos(a) * 0.14, s.y + 0.03, s.z + Math.sin(a) * 0.14, a, 0.9 + Math.random() * 0.5, 0.35 + Math.random() * 0.35, 0.34 + Math.random() * 0.12, 0.06 + Math.random() * 0.035, -2.5, pal[k % pal.length], m);
           cursor = (cursor + 1) % MAX;
         }
-        startRing(s.x, s.y + 0.02, s.z, 0.12, 0.5, 0.3 * MOTION + 0.05, 0.7, RING_COLOR.dust);
+        startRing(s.x, s.y + 0.02, s.z, 0.15, 0.6, 0.3 * MOTION + 0.05, 0.9, RING_COLOR.dust);
       } else if (s.kind === 'sparkle') {
         const n = REDUCED_MOTION ? 8 : 22;
         for (let k = 0; k < n; k++) {
