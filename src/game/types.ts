@@ -92,13 +92,13 @@ export const RD_LABEL: Record<RDType, string> = {
 };
 
 export const RD_TEXT: Record<RDType, string> = {
-  hacker: 'Move the Hack to a rival tile and steal 1 card from a player there.',
+  hacker: 'Move the Hack to another tile and steal 1 card from a founder there. Can be played before you roll.',
   patent: '+1 Valuation ($100M). Stays hidden until the game ends.',
-  grant: 'Take any 2 resources from the bank.',
+  grant: 'Take any 2 resources from the Open Market.',
   hackathon: 'Build 2 Features for free right away.',
   takeover: 'Name a resource. Every rival hands you all of it.',
-  pivot: 'Swap the Demand tokens of two tiles that each touch one of your buildings.',
-  demoday: 'For the rest of this turn, your Open Market trades are 2 for 1.',
+  pivot: 'New in Unicornist: swap the number tokens of two tiles you touch. A 6 or 8 still can\'t end up next to another 6 or 8.',
+  demoday: 'New in Unicornist: for the rest of this quarter, your Open Market trades are 2 for 1.',
 };
 
 export interface RDCard {

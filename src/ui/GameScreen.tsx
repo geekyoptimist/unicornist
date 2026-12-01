@@ -25,7 +25,8 @@ import { sfx, isMuted, setMuted } from './sound';
 import { LineKey, PERSONA_BY_ID, pickLine } from '../bots/founders';
 import { RulesModal } from './Rules';
 import { GameOver } from './GameOver';
-import { HUMAN_OFFER_WINDOW_MS, botStep, newMemory, setOfferHold } from '../bots/bot';
+import { HUMAN_OFFER_WINDOW_MS, setOfferHold } from '../bots/bot';
+import { setBotsPaused } from '../bots/runner';
 
 export interface ExtraProps {
   onExit: () => void;
@@ -199,6 +200,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
       return !spectator && G.stage.startsWith('setup');
     }
   });
+  useEffect(() => {
+    setBotsPaused(!!intro);
+    return () => setBotsPaused(false);
+  }, [intro]);
   const closeIntro = () => {
     setIntro(false);
     try {
@@ -282,6 +287,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     }
   }, [ctx.currentPlayer]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const rolledAt = useRef(0);
+  useEffect(() => {
+    if (G.dice) rolledAt.current = Date.now();
+  }, [G.dice]);
   // ---------- optional auto-roll at the start of your quarter (off by default, ⋯ menu) ----------
   const autoRoll = getAutoRoll();
   const autoRolled = useRef('');
@@ -730,8 +739,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     if ((go || k === 'r') && canRoll) {
       e.preventDefault();
       sfx.click();
+      rolledAt.current = Date.now();
       moves.roll();
     } else if (G.stage !== 'main' || G.freeFeatures > 0) return;
+    else if (go && Date.now() - rolledAt.current < 1500) return; // a double-tap on Space shouldn't skip your quarter
     else if ((go && !mode && !tradeOpen) || k === 'e') {
       e.preventDefault();
       endQuarter();
@@ -785,7 +796,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     </button>
   );
   const inSetup = G.stage.startsWith('setup');
-  const dice = G.dice ?? lastDice.current;
+  // On your own quarter before the roll, show blank dice (not the last founder's 7 while you play a Hacker)
+  const dice = G.dice ?? (isMyTurn && G.stage === 'preroll' ? null : lastDice.current);
 
   // ---------- trade status of my own term sheet ----------
   const offerStatus = (o: Offer) => {
@@ -983,7 +995,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           </div>
         )}
         {timeLeft != null && (
-          <div className={`timer ${timeLeft <= 10 ? 'low' : ''} ${isMyTurn || (!spectator && G.discardPending[me] > 0) ? '' : 'other'}`} title="Turn clock: when it runs out, the quarter is played out automatically">
+          <div className={`timer ${timeLeft <= 10 ? 'low' : ''} ${isMyTurn || (!spectator && G.discardPending[me] > 0) ? '' : 'other'}`} title="Quarter clock: when it runs out, the quarter is played out automatically">
             {timeLeft}s
           </div>
         )}
@@ -1045,7 +1057,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           const cards = p.handCount ?? handSize(p.hand);
           const stats = (
             <div className="pstats">
-              <span title={`${cards} cards in hand`}>
+              <span title={cards > 7 ? `${cards} cards in hand: a 7 would burn ${Math.floor(cards / 2)} (Burn Rate)` : `${cards} cards in hand`} className={cards > 7 ? 'burn-risk' : ''}>
                 <StatIcon k="cards" /> {cards}
               </span>
               <span title={`${p.rdCount} R&D cards`}>
@@ -1062,12 +1074,12 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           const badges = (
             <span className="badges">
               {G.pmf.holder === pid && (
-                <span className="badge" title="PMF: longest Feature chain (+$200M)">
+                <span className="badge" title="PMF: longest Feature chain, 5+ (classic: longest road, +$200M)">
                   PMF
                 </span>
               )}
               {G.boardControl.holder === pid && (
-                <span className="badge" title="Board Control: most Hackers played (+$200M)">
+                <span className="badge" title="Board Control: most Hackers played, 3+ (classic: largest army, +$200M)">
                   BC
                 </span>
               )}
@@ -1089,7 +1101,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                 </div>
                 {!phone && stats}
               </div>
-              <div className="pval" title={`Valuation: ${val} of ${G.options.target} points to IPO`}>
+              <div className="pval" title={valuationBreakdown(G, pid, pid === me && !spectator)}>
                 {money(val)}
                 <span className="pvp">
                   {val}/{G.options.target}
@@ -1177,7 +1189,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   <button key={t} className={`rdcard ${playable ? 'ready' : ''}`} disabled={!playable} onClick={() => playRD(t as RDType)} title={RD_TEXT[t as RDType]}>
                     <span className="rd-n">{g.n > 1 ? `×${g.n}` : ''}</span>
                     <span className="rd-t">{RD_LABEL[t as RDType]}</span>
-                    <span className="rd-s">{t === 'patent' ? '+$100M' : playable ? 'Play' : g.ready && !rdUsable(t as RDType) ? 'No legal move' : g.ready ? (G.rdPlayedThisTurn ? 'Next turn' : 'Your turn') : 'Next turn'}</span>
+                    <span className="rd-s">{t === 'patent' ? '+$100M' : playable ? 'Play' : g.ready && !rdUsable(t as RDType) ? 'No legal move' : g.ready ? (G.rdPlayedThisTurn ? 'Next quarter' : 'Your quarter') : 'Next quarter'}</span>
                   </button>
                 );
               })}
@@ -1279,7 +1291,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
               <b>Start:</b> place 2 Fundings and 2 Features. Pick spots touching high-odds numbers (more dots) and different colors.
             </li>
             <li>
-              <b>Each turn:</b> roll, collect Revenue from tiles with that number, then trade and build.
+              <b>Each quarter:</b> roll, collect Revenue from tiles with that number, then trade and build.
             </li>
             <li>
               <b>Watch out:</b> a 7 sends the Hack, which blocks a tile and steals a card.
@@ -1407,12 +1419,28 @@ function DiscardSheet({ hand, need, sel, setSel, onDone }: { hand: Hand; need: n
   );
 }
 
+/** "Valuation $700M (7 of 10): 3 Fundings, 1 Unicorn, PMF, 1 hidden Patent" */
+function valuationBreakdown(G: G, pid: string, self: boolean): string {
+  let f = 0;
+  let u = 0;
+  for (const b of Object.values(G.buildings)) if (b.owner === pid) b.kind === 'unicorn' ? u++ : f++;
+  const parts: string[] = [];
+  if (f) parts.push(`${f} Funding${f === 1 ? '' : 's'}`);
+  if (u) parts.push(`${u} Unicorn${u === 1 ? '' : 's'} (2 each)`);
+  if (G.pmf.holder === pid) parts.push('PMF (2)');
+  if (G.boardControl.holder === pid) parts.push('Board Control (2)');
+  const patents = self ? G.players[pid].rd.filter((c) => c.type === 'patent').length : 0;
+  if (patents) parts.push(`${patents} hidden Patent${patents === 1 ? '' : 's'}`);
+  const v = self ? valuation(G, pid) : publicValuation(G, pid);
+  return `Valuation ${money(v)} (${v} of ${G.options.target} points to IPO)${parts.length ? `: ${parts.join(', ')}` : ''}`;
+}
+
 function ResourcePicker({ type, bank, onPick, onClose }: { type: RDType; bank: Hand; onPick: (r: Resource[]) => void; onClose: () => void }) {
   const [sel, setSel] = useState<Resource[]>([]);
   const n = type === 'grant' ? 2 : 1;
   return (
     <Modal title={RD_LABEL[type]} onClose={onClose}>
-      <p>{type === 'grant' ? 'Pick 2 resources from the bank (the same one twice is fine).' : 'Name a resource. Every rival hands you all of it.'}</p>
+      <p>{type === 'grant' ? 'Pick 2 resources from the Open Market (the same one twice is fine).' : 'Name a resource. Every rival hands you all of it.'}</p>
       <div className="res-grid">
         {RESOURCES.map((r) => (
           <button
@@ -1441,6 +1469,9 @@ function ResourcePicker({ type, bank, onPick, onClose }: { type: RDType; bank: H
  * "You give". Open Market tab: pick what to give, then what to get. A counter mirrors the rival's sheet and has
  * no Open Market tab; if the sheet expires while you edit, the panel says so instead of vanishing.
  */
+// The trade panel reopens on the tab you used last (Open Market players do several trades in a row)
+let lastTradeTab: 'b2b' | 'bank' = 'b2b';
+
 function TradePanel({
   G,
   me,
@@ -1466,7 +1497,11 @@ function TradePanel({
   const g = counter ? cGive : give;
   const setG = counter ? setCGive : setGive;
   const [want, setWant] = useState<Hand>(() => (counter ? { ...counter.give } : emptyHand()));
-  const [tab, setTab] = useState<'b2b' | 'bank'>('b2b');
+  const [tab, setTabState] = useState<'b2b' | 'bank'>(() => (counter ? 'b2b' : lastTradeTab));
+  const setTab = (t: 'b2b' | 'bank') => {
+    lastTradeTab = t;
+    setTabState(t);
+  };
   const valid = handSize(g) > 0 && handSize(want) > 0 && RESOURCES.every((r) => !(g[r] > 0 && want[r] > 0)) && canAfford(hand, g);
   const short = counter ? RESOURCES.filter((r) => counter.want[r] > hand[r]) : [];
   return (
@@ -1544,12 +1579,14 @@ function TradePanel({
   );
 }
 
-function BankTrade({ G, me, moves, onDone }: { G: G; me: string; moves: any; onDone: () => void }) {
+function BankTrade({ G, me, moves }: { G: G; me: string; moves: any; onDone?: () => void }) {
   const hand = G.players[me].hand;
-  const [give, setGive] = useState<Resource | null>(null);
+  const [pick, setGive] = useState<Resource | null>(null);
+  // The panel stays open so you can make several trades; the pick clears once you can't pay that rate any more
+  const give = pick && hand[pick] >= bankRate(G, me, pick) ? pick : null;
   return (
     <div>
-      <p className="muted tp-hint">Give, then get 1. Accelerators (2:1 and 3:1 harbours on the coast) give better rates.</p>
+      <p className="muted tp-hint">Give, then get 1. Accelerators (the 2:1 and 3:1 ports on the coast) give better rates once you build next to them.</p>
       <h3>Give</h3>
       <div className="res-grid">
         {RESOURCES.map((r) => {
@@ -1570,15 +1607,15 @@ function BankTrade({ G, me, moves, onDone }: { G: G; me: string; moves: any; onD
             className="res-pick"
             style={{ ['--c' as any]: SECTOR_COLOR[r] }}
             disabled={!give || give === r || G.bank[r] < 1}
-            title={RESOURCE_LABEL[r]}
+            title={`${RESOURCE_LABEL[r]}: ${G.bank[r]} left in the Open Market`}
             onClick={() => {
+              sfx.click();
               moves.bankTrade(give, r);
-              setGive(null);
-              onDone();
             }}
           >
             <span><ResIcon r={r} /></span>
             {RESOURCE_LABEL[r]}
+            <small className="bank-left">{G.bank[r]} left</small>
           </button>
         ))}
       </div>

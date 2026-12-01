@@ -19,6 +19,12 @@ export interface RunnerOptions {
   watchClock?: boolean; // online: time out idle humans when the shared turn clock runs out
 }
 
+// Solo: bots hold still while the welcome card is open, so you see the Seed Round from the first pick.
+let paused = false;
+export function setBotsPaused(p: boolean) {
+  paused = p;
+}
+
 export function startBots(opts: RunnerOptions) {
   const stops: (() => void)[] = [];
   opts.seats.forEach((seat, seatIndex) => {
@@ -48,6 +54,10 @@ export function startBots(opts: RunnerOptions) {
     const act = () => {
       timer = null;
       if (stopped) return;
+      if (paused) {
+        schedule(500);
+        return;
+      }
       const st = client.getState();
       if (!st || !st.G || st.ctx.gameover) return;
       const g = st.G as G;

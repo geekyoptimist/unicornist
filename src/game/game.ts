@@ -205,7 +205,7 @@ function produce(G: G, roll: number, notes: [string, LogEntry['kind']][]): strin
     if (total === 0) continue;
     const owners = Object.keys(demand[r]);
     if (total > G.bank[r] && owners.length > 1) {
-      notes.push([`The bank is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`, 'info']);
+      notes.push([`The Open Market is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`, 'info']);
       continue;
     }
     for (const pid of owners) {
@@ -547,6 +547,8 @@ export const Unicornist: Game<G, any, SetupData> = {
       fs.longestChain = Math.max(fs.longestChain, longestChain(G, playerID));
       log(G, playerID, `${says(G, playerID, 'ships', 'ship')} a Feature.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
+      // A Hackathon's second free Feature is dropped if there's nowhere left to put it (classic rule)
+      if (G.freeFeatures > 0 && (p.piecesLeft.feature <= 0 || !legalFeatures(G, playerID).length)) G.freeFeatures = 0;
       afterChainChange(G);
       checkWin(G, playerID);
     },
@@ -620,14 +622,17 @@ export const Unicornist: Game<G, any, SetupData> = {
           const r: Resource = args?.res;
           if (!RESOURCES.includes(r)) return INVALID_MOVE;
           let total = 0;
+          const from: string[] = [];
           for (const o of G.order) {
             if (o === playerID) continue;
-            total += G.players[o].hand[r];
+            const n = G.players[o].hand[r];
+            total += n;
+            if (n) from.push(`${nameOf(G, o)} ${n}`);
             G.players[o].hand[r] = 0;
           }
           p.hand[r] += total;
           st(G, playerID).takeover = Math.max(st(G, playerID).takeover, total);
-          log(G, playerID, `${says(G, playerID, 'launches', 'launch')} a Hostile Takeover and ${vb(G, playerID, 'takes', 'take')} ${total} ${RESOURCE_LABEL[r]}.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'launches', 'launch')} a Hostile Takeover and ${vb(G, playerID, 'takes', 'take')} ${total} ${RESOURCE_LABEL[r]}${from.length ? ` (${from.join(', ')})` : ''}.`, 'rd');
         } else if (type === 'hackathon') {
           const remaining = p.piecesLeft.feature;
           if (remaining < 1 || legalFeatures(G, playerID).length < 1) return INVALID_MOVE;
@@ -635,7 +640,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           log(G, playerID, `${says(G, playerID, 'runs', 'run')} a Hackathon: ${G.freeFeatures} free Feature${G.freeFeatures === 1 ? '' : 's'}.`, 'rd');
         } else if (type === 'demoday') {
           G.demoDay = true;
-          log(G, playerID, `${says(G, playerID, 'nails', 'nail')} Demo Day: Open Market trades are 2 for 1 this turn.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'nails', 'nail')} Demo Day: Open Market trades are 2 for 1 this quarter.`, 'rd');
         } else if (type === 'pivot') {
           const a = Number(args?.a);
           const b = Number(args?.b);
@@ -692,7 +697,6 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (G.offers.filter((o) => o.from === playerID).length >= 3) G.offers.shift();
       const id = G.nextOfferId++;
       G.offers.push({ id, from: playerID, to: 'all', give: g, want: w, responses: {} });
-      log(G, playerID, `${says(G, playerID, 'offers', 'offer')} ${handText(g)} for ${handText(w)}.`, 'trade');
     },
 
     respondOffer: {
@@ -766,8 +770,8 @@ export const Unicornist: Game<G, any, SetupData> = {
         const o = G.offers.find((x) => x.id === offerId);
         if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
         G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
-        if (o.from === playerID && o.to === 'all') log(G, playerID, `${says(G, playerID, 'withdraws', 'withdraw')} the term sheet.`, 'trade');
-        else if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
+        // Offers and withdrawals stay out of the log (only closed deals are history), as on other online tables
+        if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
       },
     },
 

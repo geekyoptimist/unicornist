@@ -24,6 +24,8 @@ import { PERSONA_BY_ID, Persona } from './founders';
  * bar uses this value too. Only the bot's first sheet of a quarter waits for humans at all.
  */
 export const HUMAN_OFFER_WINDOW_MS = 6000;
+/** Even when a bot accepts at once, a human who can pay gets this long to answer first. */
+export const HUMAN_MIN_ANSWER_MS = 3000;
 /** A human pointing at (or countering) a bot's sheet pauses its clock, but never for more than this in total. */
 export const OFFER_HOLD_MAX_MS = 15000;
 
@@ -447,7 +449,13 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       const acc = Object.entries(o.responses).filter(([, r]) => r === 'accept').map(([p]) => p);
       const goal = chooseGoal(G, pid, per);
       const vals = needValues(G, pid, per, goal);
-      // Prefer accepting the weakest partner
+      // Who can still answer: a rival who visibly holds fewer cards than we ask for can't pay, so don't wait on them.
+      if (!mem.waitStart) mem.waitStart = Date.now();
+      const wantN0 = handSize(o.want);
+      const humanCanStillAnswer =
+        mem.offersSent <= 1 && G.order.some((p) => p !== pid && !G.players[p].isBot && !o.responses[p] && (G.players[p].handCount ?? handSize(G.players[p].hand)) >= wantN0);
+      // Prefer accepting the weakest partner, but give a human a fair moment to answer before closing with a bot
+      if (acc.length && humanCanStillAnswer && !acc.some((p) => !G.players[p].isBot) && Date.now() - mem.waitStart < HUMAN_MIN_ANSWER_MS) return null;
       if (acc.length) {
         acc.sort((a, b) => publicValuation(G, a) - publicValuation(G, b));
         mem.waitingOffer = null;
@@ -463,8 +471,6 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
         }
       }
       mem.waitSteps += 1;
-      if (!mem.waitStart) mem.waitStart = Date.now();
-      // Who can still answer: a rival who visibly holds fewer cards than we ask for can't pay, so don't wait on them.
       const wantN = handSize(o.want);
       const canAnswer = (p: string) => p !== pid && !o.responses[p] && (G.players[p].handCount ?? handSize(G.players[p].hand)) >= wantN;
       const open = G.order.filter(canAnswer);

@@ -23,7 +23,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
     <Modal title="How to play" onClose={onClose} wide>
       <div className="rules">
         <p className="lead">
-          Grow your startup to a <b>$1B valuation</b> (10 points, $100M each) on your own turn and you IPO and win.
+          Grow your startup to a <b>$1B valuation</b> (10 points, $100M each) on your own quarter and you IPO and win.
         </p>
         <h3>Each Quarter</h3>
         <ol>
@@ -68,9 +68,75 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
             </tr>
             <tr>
               <td>
-                <b>The Hack / R&amp;D card</b>
+                <b>Valuation ($100M each, $1B to IPO)</b>
               </td>
-              <td>= robber / development card</td>
+              <td>= victory points (10 to win)</td>
+            </tr>
+            <tr>
+              <td>
+                <b>Quarter / Seed Round</b>
+              </td>
+              <td>= turn / setup round</td>
+            </tr>
+            <tr>
+              <td>
+                <b>Revenue</b>
+              </td>
+              <td>= production</td>
+            </tr>
+            <tr>
+              <td>
+                <b>Empty tile</b>
+              </td>
+              <td>= desert</td>
+            </tr>
+            <tr>
+              <td>
+                <b>The Hack / Data Breach</b>
+              </td>
+              <td>= robber / steal</td>
+            </tr>
+            <tr>
+              <td>
+                <b>Burn Rate</b>
+              </td>
+              <td>= discard half on a 7</td>
+            </tr>
+            <tr>
+              <td>
+                <b>Open Market / Accelerators</b>
+              </td>
+              <td>= bank / ports</td>
+            </tr>
+            <tr>
+              <td>
+                <b>B2B Deal (term sheet)</b>
+              </td>
+              <td>= trade with players</td>
+            </tr>
+            <tr>
+              <td>
+                <b>R&amp;D card</b>
+              </td>
+              <td>= development card</td>
+            </tr>
+            <tr>
+              <td>
+                <b>Hacker / Patent</b>
+              </td>
+              <td>= knight / victory point card</td>
+            </tr>
+            <tr>
+              <td>
+                <b>Grant / Hackathon / Hostile Takeover</b>
+              </td>
+              <td>= year of plenty / road building / monopoly</td>
+            </tr>
+            <tr>
+              <td>
+                <b>PMF / Board Control</b>
+              </td>
+              <td>= longest road / largest army</td>
             </tr>
           </tbody>
         </table>
@@ -82,6 +148,16 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
             </button>
           ))}
         </div>
+        <h3>Differences from the classic game</h3>
+        <ul className="rules-diff">
+          <li>
+            The R&amp;D deck has 25 cards: 13 Hackers, 5 Patents, 2 Grants, 2 Hackathons, 1 Hostile Takeover, plus two new cards, <b>Pivot</b> (swap the number tokens of two tiles you touch) and <b>Demo Day</b> (2:1 Open Market trades for one quarter).
+          </li>
+          <li>
+            Optional house rule <b>Too small to hack</b> (Game options, like a friendly robber): founders at $200M or less can't be stolen from, and tiles only they touch can't be hacked.
+          </li>
+          <li>Everything else plays like the classic game: costs, the 7, ports, bonuses and 10 points ($1B) to win on your own quarter.</li>
+        </ul>
         <h3>Build</h3>
         <table className="rules-table">
           <tbody>
@@ -103,19 +179,21 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
             <tr>
               <td>R&amp;D card</td>
               <td><Cost k="rd" /></td>
-              <td>Hacker, Patent (+$100M, hidden), Grant, Hackathon, Hostile Takeover, Pivot, Demo Day. One per turn, not the turn you buy it.</td>
+              <td>Hacker, Patent (+$100M, hidden), Grant, Hackathon, Hostile Takeover, Pivot, Demo Day. One per quarter, not the quarter you buy it. A Hacker can be played before you roll.</td>
             </tr>
           </tbody>
         </table>
+        <h3>Seed Round</h3>
+        <p>Place a Funding and a Feature touching it, in snake order (1-2-3-4, then 4-3-2-1). Your second Funding pays 1 card from each tile it touches. You have 15 Features, 5 Fundings and 4 Unicorns.</p>
         <h3>Rolling a 7</h3>
-        <p>Nobody gets Revenue. Anyone holding more than 7 cards discards half (Burn Rate). The roller moves the Hack to a tile, which stops paying, and steals a card from someone there (Data Breach). New founders at $200M or less can't be hacked.</p>
+        <p>Nobody gets Revenue. Anyone holding more than 7 cards discards half, rounded down (Burn Rate). The roller moves the Hack to another tile, which stops paying, and steals a card from someone there (Data Breach).</p>
         <h3>Trading</h3>
         <p>
-          <b>B2B Deal:</b> on your turn, send a term sheet to everyone and close with whoever accepts. <b>Open Market:</b> 4 of one kind for 1. <b>Accelerators</b> on the coast give 3:1 or 2:1 if you build next to them.
+          <b>B2B Deal:</b> after you roll, send a term sheet to everyone and close with whoever accepts. Rivals can only trade with the founder whose quarter it is. <b>Open Market:</b> 4 of one kind for 1. <b>Accelerators</b> on the coast give 3:1 or 2:1 if you build next to them.
         </p>
         <h3>Bonuses (+$200M each)</h3>
         <p>
-          <b>PMF:</b> first to a chain of 5 Features, taken by anyone with a longer one. <b>Board Control:</b> first to play 3 Hackers, taken by anyone who plays more.
+          <b>PMF:</b> first to a chain of 5 Features, taken by anyone with a longer one. A rival's building cuts a chain. <b>Board Control:</b> first to play 3 Hackers, taken by anyone who plays more. On a tie the holder keeps it.
         </p>
         <h3>Founder bots</h3>
         <p>Each bot plays its own way: some trade a lot, some rush Unicorns, some love a Hacker. Their lines are jokes about startup culture, not real quotes.</p>
