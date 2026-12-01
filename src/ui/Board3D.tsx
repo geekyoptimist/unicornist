@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { OrbitControls, PerformanceMonitor } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FxEvent, G } from '../game/types';
 import { PLAYER_COLORS } from './theme';
@@ -12,6 +12,10 @@ import { EdgeMarker, VertexMarker } from './board3d/markers';
 import { Floater, FloaterSprite } from './board3d/floaters';
 import { Ocean } from './board3d/environment';
 import { Harbors } from './board3d/ports';
+import { CloudBanks, CloudSea, HORIZON, Motes } from './board3d/sky';
+import { PostFX } from './board3d/postfx';
+import { type GfxTier, getGfx, gfxPinned, onGfx, setGfx } from './board3d/gfx';
+import { REDUCED_MOTION } from './board3d/motion';
 
 export type Pick =
   | { kind: 'vertex'; ids: number[]; onPick: (id: number) => void; style?: 'funding' | 'unicorn' }
@@ -26,6 +30,11 @@ export interface BoardInset {
 }
 
 const VIEW_DIR = new Vector3(0, 0.88, 0.48).normalize();
+const SHOWCASE_DIR = new Vector3(0, 0.56, 0.83).normalize();
+const BASE_FOV = 38;
+const INTRO_S = 2.1;
+const _intro = new Vector3();
+const _up = new Vector3(0, 1, 0);
 
 /**
  * Frames the board inside the part of the screen the HUD leaves free (`inset`, in CSS px).
@@ -44,11 +53,14 @@ interface SnapTargets {
 const SNAP_PX = 34;
 const _snap = new Vector3();
 
-function CameraRig({ G, inset, recenterKey, onHexClick, snap }: { G: G; inset?: BoardInset; recenterKey?: number; onHexClick?: (hexId: number) => void; snap?: SnapTargets | null }) {
+function CameraRig({ G, inset, recenterKey, onHexClick, snap, intro, showcase }: { G: G; inset?: BoardInset; recenterKey?: number; onHexClick?: (hexId: number) => void; snap?: SnapTargets | null; intro?: boolean; showcase?: boolean }) {
   const { camera, size, gl } = useThree();
   const controls = useThree((s) => s.controls) as any;
   const fitPos = useRef(new Vector3(0, 12, 6.5));
   const anim = useRef<{ from: Vector3; t: number } | null>(null);
+  /** Opening swoop: starts once the first framing is known, any touch skips to the end. */
+  const introState = useRef<'pending' | 'running' | 'done'>(intro && !REDUCED_MOTION ? 'pending' : 'done');
+  const introT = useRef(0);
   const { board } = G;
   // Island radius: furthest vertex plus room for the harbour piers and labels.
   const radius = useMemo(() => {
@@ -75,7 +87,7 @@ function CameraRig({ G, inset, recenterKey, onHexClick, snap }: { G: G; inset?: 
     }
     const tmp = new Vector3();
     const measure = (d: number) => {
-      camera.position.copy(VIEW_DIR).multiplyScalar(d);
+      camera.position.copy(showcase ? SHOWCASE_DIR : VIEW_DIR).multiplyScalar(d);
       camera.lookAt(0, 0, 0);
       camera.updateMatrixWorld();
       camera.updateProjectionMatrix();
@@ -96,15 +108,22 @@ function CameraRig({ G, inset, recenterKey, onHexClick, snap }: { G: G; inset?: 
       if (m.w <= safeW * 0.97 && m.h <= safeH * 0.97) hi = mid;
       else lo = mid;
     }
-    const d = hi;
+    // The menu backdrop pulls back and drops lower so the whole floating island, its waterfalls and the
+    // cloud sea are in shot.
+    const d = showcase ? hi * (W >= 900 ? 2.9 : 2.2) : hi;
     const m = measure(d);
     // Shift the projection so the island's box is centred in the safe rectangle.
-    const sx = ins.left + safeW / 2 - m.cx;
+    // (on a wide home screen the showcase sits right of centre, clear of the menu panel)
+    const sx = (showcase && W >= 900 ? W * 0.66 : ins.left + safeW / 2) - m.cx;
     const sy = ins.top + safeH / 2 - m.cy;
     if (Math.abs(sx) > 0.5 || Math.abs(sy) > 0.5) cam.setViewOffset?.(W, H, -sx, -sy, W, H);
     camera.updateProjectionMatrix();
     fitPos.current.copy(camera.position);
     anim.current = null;
+    if (introState.current === 'pending') {
+      introState.current = 'running';
+      introT.current = 0;
+    }
     if (controls) {
       controls.target?.set(0, 0, 0);
       controls.minDistance = d / 1.4;
@@ -120,6 +139,30 @@ function CameraRig({ G, inset, recenterKey, onHexClick, snap }: { G: G; inset?: 
     anim.current = { from: camera.position.clone(), t: 0 };
   }, [recenterKey, camera]);
   useFrame((_, dt) => {
+    if (introState.current === 'running') {
+      // Swoop down out of the sky: orbit in from the side, falling from high above with a wide lens that
+      // narrows as we arrive (a gentle dolly zoom), easing into exactly the fitted framing.
+      introT.current = Math.min(1, introT.current + Math.min(dt, 0.05) / INTRO_S);
+      const k = introT.current;
+      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      const r = 1 - e;
+      const cam = camera as any;
+      _intro.copy(fitPos.current).applyAxisAngle(_up, -1.05 * r).multiplyScalar(1 + 1.5 * r);
+      _intro.y += 9 * r * r;
+      camera.position.copy(_intro);
+      camera.lookAt(0, -2.2 * r, 0);
+      cam.fov = BASE_FOV + 20 * r;
+      cam.updateProjectionMatrix();
+      if (k >= 1) {
+        introState.current = 'done';
+        cam.fov = BASE_FOV;
+        cam.updateProjectionMatrix();
+        camera.position.copy(fitPos.current);
+        camera.lookAt(0, 0, 0);
+        controls?.update?.();
+      }
+      return;
+    }
     const a = anim.current;
     if (!a) return;
     a.t = Math.min(1, a.t + dt / 0.4);
@@ -152,6 +195,7 @@ function CameraRig({ G, inset, recenterKey, onHexClick, snap }: { G: G; inset?: 
       return Number.isFinite(s) ? s : 1.7;
     })();
     const onDown = (e: PointerEvent) => {
+      if (introState.current === 'running') introT.current = 1;
       pointers++;
       if (pointers > 1) multi = true; // a pinch is never a tap
       down = e.button === 0 && !multi ? { x: e.clientX, y: e.clientY } : null;
@@ -254,10 +298,20 @@ export interface Board3DProps {
   rotate?: boolean;
   /** Phones: taps snap to the nearest vertex/edge target and markers are drawn bigger. */
   snap?: boolean;
+  /** Open with a short camera swoop down onto the island (skipped with reduced motion or a tap). On by default for games, off for the spinning menu backdrop. */
+  intro?: boolean;
 }
 
-export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClick, rotate = false, snap = false }: Board3DProps) {
+/** The graphics tier, following changes (e.g. the frame-rate monitor dropping to 'low'). */
+function useGfx(): GfxTier {
+  const [t, setT] = useState(getGfx);
+  useEffect(() => onGfx(setT), []);
+  return t;
+}
+
+export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClick, rotate = false, snap = false, intro = !autoRotate }: Board3DProps) {
   const { board } = G;
+  const tier = useGfx();
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const seenFx = useRef<number>(-1);
 
@@ -364,10 +418,22 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
   }, [snap, pick, board, edgeGeom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true }}>
-      <color attach="background" args={['#E4DAFF']} />
-      <fog attach="fog" args={['#E4DAFF', 32, 60]} />
-      <CameraRig G={G} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={snapTargets} />
+    <Canvas
+      shadows
+      dpr={tier === 'high' ? [1, 2] : [1, 1.5]}
+      camera={{ fov: BASE_FOV, near: 0.1, far: 220, position: [0, 10, 7] }}
+      gl={{ antialias: tier !== 'high', powerPreference: 'high-performance', stencil: false }}
+    >
+      <color attach="background" args={[HORIZON]} />
+      <fog attach="fog" args={[HORIZON, 40, 90]} />
+      {!gfxPinned() && tier === 'high' && (
+        // A device that can't hold the frame rate drops to the light tier for the rest of the session.
+        <PerformanceMonitor flipflops={1} onDecline={() => setGfx('low', { auto: true })} />
+      )}
+      <CameraRig G={G} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={snapTargets} intro={intro} showcase={autoRotate} />
+      <CloudSea tier={tier} />
+      <CloudBanks tier={tier} />
+      <Motes tier={tier} />
       <hemisphereLight args={['#FFF1DE', '#8E7CF0', 0.9]} />
       <ambientLight intensity={0.18} />
       {/* warm key (the only shadow caster) + cool fill from the opposite side */}
@@ -436,16 +502,17 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
       ))}
       <OrbitControls
         enablePan={false}
-        enableRotate={rotate}
+        enableRotate={rotate && !autoRotate}
+        enableZoom={!autoRotate}
         minPolarAngle={0.25}
         maxPolarAngle={1.05}
         enableDamping
         dampingFactor={0.12}
         autoRotate={autoRotate}
         autoRotateSpeed={0.6}
-        enabled={!autoRotate}
         makeDefault
       />
+      {tier === 'high' && <PostFX />}
     </Canvas>
   );
 }
