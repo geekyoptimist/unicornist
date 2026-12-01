@@ -262,6 +262,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
   const ref = useRef<HTMLCanvasElement>(null);
   const [img, setImg] = useState<string | null>(null);
   const [show, setShow] = useState(false);
+  const [peek, setPeek] = useState(false); // results hidden to look at the final board
   const [copied, setCopied] = useState<'' | 'ok' | 'fail'>('');
   const pov = spectator ? G.winner! : me;
   const iWon = G.winner === pov;
@@ -364,8 +365,13 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
           <i key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 10) * 0.12}s`, background: ['#C8553D', '#2E7D32', '#9CCC4A', '#F2B830', '#8A9BA8'][i % 5] }} />
         ))}
       </div>
-      {show && (
-        <div className="modal-bg">
+      {show && peek && (
+        <button className="btn primary go-show" onClick={() => setPeek(false)}>
+          Show results
+        </button>
+      )}
+      {show && !peek && (
+        <div className="modal-bg go-bg">
           <div className="modal wide gameover" role="dialog" aria-label="Game over">
             <h2 className="go-title">{iWon && !spectator ? (viral?.startup ? `${viral.startup} IPOs! 🦄` : 'You IPO! 🦄') : `${winner.name} IPOs`}</h2>
             <p className="go-sub">
@@ -425,7 +431,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
                       <td>
                         {G.players[pid].persona ? <FounderBadge id={G.players[pid].persona!} size={20} /> : <i className="dot" style={{ background: PLAYER_COLORS[G.players[pid].color].hex }} />}
                         {G.players[pid].name}
-                        {pid === me && !spectator ? ' (you)' : ''}
+                        {pid === me && !spectator && G.players[pid].name !== 'You' ? ' (you)' : ''}
                       </td>
                       <td>{money(valuation(G, pid))}</td>
                       <td>{G.stats[pid]?.built ?? 0}</td>
@@ -454,6 +460,9 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
                   {linkCopied === 'link' ? 'Link copied' : viral.vs ? 'Challenge back' : 'Challenge a friend'}
                 </button>
               )}
+              <button className="btn big" onClick={() => setPeek(true)}>
+                View board
+              </button>
               <button className="btn big" onClick={onExit}>
                 Play again
               </button>

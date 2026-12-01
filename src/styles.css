@@ -2788,3 +2788,15 @@ kbd {
   margin: 0;
   white-space: pre-wrap;
 }
+/* Game-over modal sits above flying revenue chips; "View board" hides it behind a floating button */
+.modal-bg.go-bg {
+  z-index: 50;
+}
+.go-show {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 50;
+  box-shadow: var(--shadow-lg);
+}
