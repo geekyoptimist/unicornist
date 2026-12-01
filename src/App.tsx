@@ -11,10 +11,15 @@ import { Board3D } from './ui/Board3D';
 import { PARODY_DISCLAIMER, PERSONAS, PERSONA_BY_ID, randomLineup } from './bots/founders';
 import { FounderBadge } from './ui/FounderBadge';
 import { startBots } from './bots/runner';
+import { botStep, newMemory } from './bots/bot';
+
+// Dev-only: lets a playtest script drive your seat with the bot brain
+if ((import.meta as any).env?.DEV) (window as any).__uniBot = { botStep, newMemory };
 import { getSpeed } from './ui/prefs';
 import { RulesModal } from './ui/Rules';
 import { PLAYER_COLORS, money } from './ui/theme';
 import { sfx } from './ui/sound';
+import { Run, Challenge, setRun, runFromLocation, clearLocationRun, dailySetup, dailyState, liveStreak, getStartup, setStartup, randomStartup, rivalState, nemesis, trophyCount } from './ui/run';
 
 const SERVER = (import.meta as any).env?.VITE_SERVER_URL || (location.protocol.startsWith('http') ? location.origin : '');
 const DEMO = new URLSearchParams(location.search).has('demo');
@@ -55,19 +60,33 @@ export default function App() {
   }, []);
 
   const goHome = () => {
+    clearLocationRun();
     if (solo) clearSolo(solo.key);
     setSolo(null);
     if (location.hash) location.hash = '';
     setRoute({ name: 'home' });
   };
 
-  if (solo) return <SoloGame key={solo.key} save={solo} onExit={goHome} />;
+  if (solo) {
+    const rematch = () => {
+      clearSolo(solo.key);
+      // Free games get a fresh board; a Daily or challenge rematch replays the same board
+      const run: Run = solo.run?.kind === 'free' || !solo.run ? { kind: 'free', seed: `f-${Math.random().toString(36).slice(2, 10)}` } : solo.run;
+      const next = { ...solo, key: Date.now(), run };
+      store('uni-solo', next);
+      setSolo(next);
+    };
+    return <SoloGame key={solo.key} save={solo} onExit={goHome} onRematch={rematch} />;
+  }
   if (DEMO) return <SoloGame save={{ seats: PERSONAS.slice(0, 4).map((p) => ({ name: p.name, isBot: true, persona: p.id })), options: {}, key: 0 }} onExit={() => (location.href = location.pathname)} demo />;
   if (route.name === 'room') return <OnlineRoom matchID={route.matchID} onExit={goHome} />;
   return (
     <Home
-      onSolo={(seats, options) => {
-        const save = { seats, options, key: Date.now() };
+      onSolo={(seats, options, run) => {
+        // Every solo game gets a seed, so any finished game can be sent as a "beat my run" challenge
+        const r: Run = run || { kind: 'free', seed: `f-${Math.random().toString(36).slice(2, 10)}` };
+        clearLocationRun();
+        const save = { seats, options, key: Date.now(), run: r };
         store('uni-solo', save);
         setSolo(save);
       }}
@@ -100,6 +119,7 @@ interface SoloSave {
   seats: SeatConfig[];
   options: Partial<GameOptions>;
   key: number;
+  run?: Run;
 }
 function clearSolo(key: number) {
   try {
@@ -138,7 +158,7 @@ function OptionsPicker({ value, onChange }: { value: Partial<GameOptions>; onCha
   );
 }
 
-function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Partial<GameOptions>) => void; onRoom: (id: string) => void; onResume: (s: SoloSave) => void }) {
+function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Partial<GameOptions>, run?: Run) => void; onRoom: (id: string) => void; onResume: (s: SoloSave) => void }) {
   const [options, setOptions] = useState<Partial<GameOptions>>(store<Partial<GameOptions>>('uni-options') || {});
   const saved = useMemo(() => store<SoloSave>('uni-solo'), []);
   const changeOptions = (o: Partial<GameOptions>) => {
@@ -147,11 +167,17 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   };
   const [wake, setWake] = useState('');
   const [name, setName] = useState<string>(store<string>('uni-name') || '');
-  const [picked, setPicked] = useState<string[]>(['jobs', 'zuckerberg', 'bezos']);
+  const [picked, setPicked] = useState<string[]>(() => (store<string[]>('uni-picked') || ['jobs', 'zuckerberg', 'bezos']).filter((id) => PERSONA_BY_ID[id]));
+  const [pickOpen, setPickOpen] = useState(false);
   const [rules, setRules] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [friendsSize, setFriendsSize] = useState(4);
+  const [startup, setStartupName] = useState<string>(getStartup());
+  const linked = useMemo(() => runFromLocation(), []);
+  const daily = useMemo(() => dailySetup(), []);
+  const dailyDone = useMemo(() => dailyState().results[daily.day], [daily.day]);
+  const streak = useMemo(() => liveStreak(), []);
 
   const toggle = (id: string) => {
     sfx.click();
@@ -159,12 +185,25 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   };
   const myName = name.trim() || 'You';
 
-  const startSolo = () => {
+  const seatsFor = (bots: string[]): SeatConfig[] => [{ name: myName, isBot: false, persona: null }, ...bots.map((id) => ({ name: PERSONA_BY_ID[id].name, isBot: true, persona: id }))];
+  const begin = () => {
     store('uni-name', name.trim());
-    const bots = picked.length >= 2 ? picked : ['jobs', 'zuckerberg'];
-    const seats: SeatConfig[] = [{ name: myName, isBot: false, persona: null }, ...bots.map((id) => ({ name: PERSONA_BY_ID[id].name, isBot: true, persona: id }))];
+    setStartup(startup);
     if (saved) clearSolo(saved.key);
-    onSolo(seats, options);
+  };
+  const startSolo = () => {
+    begin();
+    store('uni-picked', picked);
+    onSolo(seatsFor(picked.length >= 2 ? picked : ['jobs', 'zuckerberg']), options);
+  };
+  const startDaily = () => {
+    begin();
+    onSolo(seatsFor(daily.bots), daily.options, { kind: 'daily', seed: daily.seed, day: daily.day });
+  };
+  const startChallenge = () => {
+    const ch = linked.challenge!;
+    begin();
+    onSolo(seatsFor(ch.bots), ch.options, { kind: 'challenge', seed: ch.seed, day: ch.day, challenge: ch });
   };
 
   const createRoom = async () => {
@@ -210,31 +249,81 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
           Unicornist<span className="title-horn">🦄</span>
         </h1>
         <p className="tagline">Build startups. Dodge Hacks. Race to a $1B IPO.</p>
-        <label className="field">
-          <span>Your founder name</span>
-          <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
-        </label>
+        {linked.challenge && <ChallengeBanner ch={linked.challenge} onAccept={startChallenge} />}
+        <div className="field-row">
+          <label className="field">
+            <span>Your founder name</span>
+            <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="field-label-row">
+              Your startup
+              <button type="button" className="link tiny" onClick={() => setStartupName(randomStartup())} title="Suggest a name" aria-label="Suggest a startup name">
+                🎲 suggest
+              </button>
+            </span>
+            <input value={startup} maxLength={24} placeholder="e.g. Rocketly" onChange={(e) => setStartupName(e.target.value)} />
+          </label>
+        </div>
 
         {saved && (
           <button className="btn primary big wide resume" onClick={() => onResume(saved)}>
             Resume your game vs {saved.seats.filter((x) => x.isBot).length} bots
           </button>
         )}
+        <section className={`mode daily ${linked.daily ? 'glow' : ''}`}>
+          <div className="daily-head">
+            <h2>
+              Daily Board <span className="daily-no">#{daily.day}</span>
+            </h2>
+            {streak > 0 && (
+              <span className="streak" title="Daily streak">
+                🔥 {streak}
+              </span>
+            )}
+          </div>
+          <p className="muted">Same board, same dice and same rivals for everyone today. Your first finish counts.</p>
+          <div className="daily-rivals">
+            {daily.bots.map((id) => (
+              <span key={id} className="daily-rival">
+                <FounderBadge id={id} size={26} />
+                {PERSONA_BY_ID[id].name}
+              </span>
+            ))}
+          </div>
+          {dailyDone && (
+            <p className="daily-done">
+              Today: {dailyDone.won ? `IPO in ${dailyDone.quarters} quarters 🦄` : `$${dailyDone.val * 100}M, finished #${dailyDone.rank}`}. Replays are just for fun.
+            </p>
+          )}
+          <button className={`btn ${dailyDone ? '' : 'primary'} big wide`} onClick={startDaily}>
+            {dailyDone ? 'Replay today’s board' : 'Play today’s board'}
+          </button>
+        </section>
         <section className="mode">
           <h2>Play vs founder bots</h2>
-          <FounderPicker
-            picked={picked}
-            onToggle={toggle}
-            onRandom={() => {
-              sfx.click();
-              setPicked(randomLineup(3));
-            }}
-            hint="Pick 2 or 3 rivals."
-          />
-          <OptionsPicker value={options} onChange={changeOptions} />
           <button className="btn primary big wide" onClick={startSolo} disabled={picked.length < 2}>
-            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${picked.length} bots`}
+            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${listFirst(picked)}`}
           </button>
+          <button type="button" className="btn wide change-rivals" onClick={() => setPickOpen((o) => !o)} aria-expanded={pickOpen}>
+            {pickOpen ? 'Done choosing rivals' : 'Change rivals and options'}
+          </button>
+          {pickOpen && (
+            <>
+              <FounderPicker
+                picked={picked}
+                onToggle={toggle}
+                onRandom={() => {
+                  sfx.click();
+                  setPicked(randomLineup(3));
+                }}
+                hint="Pick 2 or 3 rivals."
+                trophies
+              />
+              <OptionsPicker value={options} onChange={changeOptions} />
+            </>
+          )}
+          {!pickOpen && <TrophyLine />}
         </section>
 
         {ONLINE_ENABLED && (
@@ -264,7 +353,10 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
 }
 
 /** Founder bot cards: monogram, name, company, archetype and a play-style hint. */
-function FounderPicker({ picked, onToggle, onRandom, hint, compact }: { picked: string[]; onToggle: (id: string) => void; onRandom: () => void; hint: string; compact?: boolean }) {
+function FounderPicker({ picked, onToggle, onRandom, hint, compact, trophies }: { picked: string[]; onToggle: (id: string) => void; onRandom: () => void; hint: string; compact?: boolean; trophies?: boolean }) {
+  const rivals = useMemo(() => (trophies ? rivalState() : null), [trophies]);
+  const nem = useMemo(() => (trophies ? nemesis() : null), [trophies]);
+  const count = useMemo(() => (trophies ? trophyCount() : 0), [trophies]);
   return (
     <div className={`fpick ${compact ? 'compact' : ''}`}>
       <div className="fpick-head">
@@ -292,12 +384,81 @@ function FounderPicker({ picked, onToggle, onRandom, hint, compact }: { picked: 
                   ✓
                 </span>
               )}
+              {rivals && rivals.beat[p.id] > 0 && (
+                <span className="f-trophy" title={`You've beaten ${p.name} ${rivals.beat[p.id]} time${rivals.beat[p.id] === 1 ? '' : 's'}`}>
+                  🏆{rivals.beat[p.id] > 1 ? ` ${rivals.beat[p.id]}` : ''}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
+      {trophies && (
+        <p className="trophy-line">
+          <b>🏆 {count}/8 founders beaten</b>
+          {count === 8 ? ' · You beat them all. Legend.' : count === 0 ? ' · Finish ahead of a founder to win their trophy.' : ''}
+          {nem && (
+            <>
+              {' · '}
+              <span className="nemesis">
+                Nemesis: {PERSONA_BY_ID[nem.id].name} ({nem.times} wins over you)
+              </span>
+            </>
+          )}
+        </p>
+      )}
       <p className="disclaimer">{PARODY_DISCLAIMER}</p>
     </div>
+  );
+}
+
+/** "Jobs, Bezos and Zuckerberg" from persona ids (surnames keep the button short). */
+function listFirst(ids: string[]) {
+  const n = ids.map((id) => PERSONA_BY_ID[id].name.split(' ').slice(-1)[0]);
+  return n.length <= 1 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+}
+
+/** Compact trophy summary for the home screen when the picker is closed. */
+function TrophyLine() {
+  const count = useMemo(() => trophyCount(), []);
+  const nem = useMemo(() => nemesis(), []);
+  if (!count && !nem) return null;
+  return (
+    <p className="trophy-line">
+      <b>🏆 {count}/8 founders beaten</b>
+      {nem && (
+        <>
+          {' · '}
+          <span className="nemesis">Nemesis: {PERSONA_BY_ID[nem.id].name}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Shown when someone opens a "beat my run" link. */
+function ChallengeBanner({ ch, onAccept }: { ch: Challenge; onAccept: () => void }) {
+  const s = ch.score;
+  return (
+    <section className="challenge-banner" aria-label="Challenge">
+      <p className="cb-kicker">{ch.day ? `Daily #${ch.day} challenge` : 'You’ve been challenged'}</p>
+      <p className="cb-title">
+        <b>{ch.by}</b>
+        {ch.startup ? ` (${ch.startup})` : ''} {s.won ? `IPO’d in ${s.quarters} quarters.` : `reached $${s.val * 100}M.`} Can you beat it?
+      </p>
+      <div className="daily-rivals">
+        {ch.bots.map((id) => (
+          <span key={id} className="daily-rival">
+            <FounderBadge id={id} size={26} />
+            {PERSONA_BY_ID[id].name}
+          </span>
+        ))}
+      </div>
+      <p className="muted">Same board, same rivals, same dice to start.</p>
+      <button className="btn primary big wide" onClick={onAccept}>
+        Accept the challenge
+      </button>
+    </section>
   );
 }
 
@@ -308,11 +469,12 @@ function UniBoard(props: BoardProps<G> & ExtraProps) {
   return <GameScreen {...props} />;
 }
 
-function SoloGame({ save, onExit, demo }: { save: SoloSave; onExit: () => void; demo?: boolean }) {
+function SoloGame({ save, onExit, demo, onRematch }: { save: SoloSave; onExit: () => void; demo?: boolean; onRematch?: () => void }) {
   const { seats } = save;
   const { ClientC, stop } = useMemo(() => {
     const mp = demo ? Local() : Local({ persist: true, storageKey: `uni-solo-${save.key}` });
-    const game = withSetup({ seats, options: save.options });
+    setRun(demo ? undefined : { kind: 'free', ...save.run, solo: true, rematch: onRematch });
+    const game = withSetup({ seats, options: save.options }, save.run?.seed);
     const ClientC = Client({ game, board: UniBoard as any, multiplayer: mp, numPlayers: seats.length, debug: false, loading: Loading }) as any;
     const bots = seats.map((s, i) => ({ s, i })).filter((x) => x.s.isBot).map((x) => ({ playerID: String(x.i) }));
     const stop = startBots({ game, multiplayer: mp, numPlayers: seats.length, seats: bots, speed: demo ? () => DEMO_SPEED : getSpeed });

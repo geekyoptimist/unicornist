@@ -2778,3 +2778,196 @@ kbd {
     font-size: 14px;
   }
 }
+
+/* ---------- Viral loops: Daily Board, challenges, trophies, startup name ---------- */
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.field-row .field {
+  min-width: 0;
+}
+.field-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.link.tiny {
+  font-size: 13px;
+  padding: 0;
+}
+@media (max-width: 420px) {
+  .field-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+.mode.daily {
+  border: var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, #fff7c7, #ffffff 60%);
+  box-shadow: var(--shadow);
+  padding: 14px 14px 16px;
+}
+.mode.daily.glow {
+  box-shadow: 0 0 0 4px var(--hl), var(--shadow-lg);
+}
+.daily-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.daily-no {
+  color: var(--red);
+}
+.streak {
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 2px 10px;
+  background: var(--paper);
+  font-weight: 800;
+  font-size: 16px;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.daily-rivals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.daily-rival {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 2px 10px 2px 2px;
+  background: var(--paper);
+  font-size: 15px;
+  font-weight: 700;
+}
+.mode p.daily-done {
+  font-weight: 700;
+  font-size: 15px;
+}
+.f-trophy {
+  position: absolute;
+  bottom: -8px;
+  right: -6px;
+  background: var(--hl);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.trophy-line {
+  font-size: 14px;
+  margin: 8px 0 2px;
+}
+.nemesis {
+  color: var(--red);
+  font-weight: 700;
+}
+.challenge-banner {
+  border: var(--line);
+  border-radius: var(--radius);
+  background: var(--hl);
+  box-shadow: var(--shadow-lg);
+  padding: 14px;
+  margin: 6px 0 16px;
+}
+.challenge-banner p {
+  margin: 0 0 8px;
+}
+.cb-kicker {
+  text-transform: uppercase;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.cb-title {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.go-vs,
+.go-trophy {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 8px 12px;
+  background: var(--paper);
+  font-size: 16px;
+  margin: 8px auto;
+  max-width: 640px;
+}
+.go-vs.win,
+.go-trophy {
+  background: var(--hl);
+}
+.go-daily {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 8px auto;
+  flex-wrap: wrap;
+}
+.go-daily pre {
+  font-family: var(--font);
+  font-size: 15px;
+  text-align: left;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 8px 12px;
+  background: var(--paper);
+  margin: 0;
+  white-space: pre-wrap;
+}
+/* Game-over modal sits above flying revenue chips; "View board" hides it behind a floating button */
+.modal-bg.go-bg {
+  z-index: 50;
+}
+.go-show {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 50;
+  box-shadow: var(--shadow-lg);
+}
+.change-rivals {
+  margin-top: 8px;
+  min-height: 44px;
+}
+/* Comfortable touch targets for game options */
+.options summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.options .check {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.options .check input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+/* Game-over actions stay in view on short screens */
+.gameover .go-actions {
+  position: sticky;
+  bottom: -20px;
+  background: var(--paper);
+  padding: 12px 0 14px;
+  margin-bottom: -20px;
+  border-top: 2px dashed rgba(29, 22, 64, 0.2);
+  z-index: 1;
+}
