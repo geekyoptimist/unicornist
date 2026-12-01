@@ -201,7 +201,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     }
   });
   useEffect(() => {
-    setBotsPaused(!!intro);
+    setBotsPaused(!!intro && !ctx.gameover);
     return () => setBotsPaused(false);
   }, [intro]);
   const closeIntro = () => {
@@ -1285,7 +1285,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         />
       )}
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
-      {intro && (
+      {intro && !ctx.gameover && (
         <Modal title="Welcome, founder" onClose={closeIntro}>
           <ul className="intro">
             <li>
