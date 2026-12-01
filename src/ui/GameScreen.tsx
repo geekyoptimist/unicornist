@@ -92,8 +92,8 @@ function Avatar({ G, pid, size }: { G: G; pid: string; size?: number }) {
   const col = PLAYER_COLORS[p.color];
   const persona = p.persona ? PERSONA_BY_ID[p.persona] : null;
   return (
-    <span className="avatar" style={{ ['--pc' as any]: col.hex, ['--pt' as any]: col.text, ...(size ? { width: size, height: size, fontSize: size * 0.5 } : {}) }}>
-      {persona ? persona.emoji : p.name.slice(0, 1).toUpperCase()}
+    <span className={`avatar ${persona ? 'mono' : ''}`} title={persona ? `${persona.name} (parody bot)` : undefined} style={{ ['--pc' as any]: col.hex, ['--pt' as any]: col.text, ...(size ? { width: size, height: size, fontSize: size * (persona ? 0.38 : 0.5) } : {}) }}>
+      {persona ? persona.initials : p.name.slice(0, 1).toUpperCase()}
     </span>
   );
 }
@@ -421,14 +421,52 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           sfx.unicorn();
           setBanner({ text: `${p?.name} ${e.data.bonus === 'pmf' ? 'hits PMF' : 'takes Board Control'} (+$200M)`, key: e.seq, kind: 'bonus' });
           if (e.pid && e.data.bonus === 'pmf') line(e.pid, 'pmf');
+          if (e.data?.prev && e.data.prev !== e.pid) line(e.data.prev, 'raceLost');
           break;
         case 'ipo':
           sfx.ipo();
           if (e.pid) line(e.pid, 'win');
+          for (const o of G.order) if (o !== e.pid) line(o, 'lose');
           break;
       }
     }
   }, [G.fxSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // More founder chatter: greetings, turned-down term sheets, sheets nobody took
+  const botLine = (pid: string, key: LineKey, seed: number) => {
+    const pl = G.players[pid];
+    if (!pl?.isBot) return;
+    const l = pickLine(pl.persona, key, seed);
+    if (l) setBubbles((b) => ({ ...b, [pid]: { text: l, key: Date.now() } }));
+  };
+  useEffect(() => {
+    if (G.turn > 0 || G.setupIndex > 0 || !G.stage.startsWith('setup')) return;
+    const bots = G.order.filter((p) => G.players[p].isBot && G.players[p].persona);
+    const salt = Math.floor(Math.random() * 3);
+    const ts = bots.map((pid, i) => setTimeout(() => botLine(pid, 'greet', i + salt), 500 + i * 1300));
+    return () => ts.forEach(clearTimeout);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const offerSeen = useRef<{ resp: Set<string>; open: Map<number, string> }>({ resp: new Set(), open: new Map() });
+  useEffect(() => {
+    const seen = offerSeen.current;
+    const open = new Map<number, string>();
+    for (const o of G.offers) {
+      if (o.to === 'all') open.set(o.id, o.from);
+      for (const [pid, r] of Object.entries(o.responses)) {
+        const k = `${o.id}:${pid}`;
+        if (seen.resp.has(k)) continue;
+        seen.resp.add(k);
+        // A bot turning down a human's term sheet says why, now and then
+        if (r === 'decline' && !G.players[o.from]?.isBot && (o.id + Number(pid)) % 2 === 0) botLine(pid, 'tradeNo', o.id + Number(pid));
+      }
+    }
+    for (const [id, from] of seen.open) {
+      if (open.has(id) || !G.players[from]?.isBot || id % 2) continue;
+      if (G.log.slice(-3).some((l) => l.pid === from && l.text.endsWith('withdraws the term sheet.'))) botLine(from, 'declined', id);
+    }
+    seen.open = open;
+    if (seen.resp.size > 400) seen.resp.clear();
+  }, [G.offers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bubble, toast and banner timers
   useEffect(() => {
@@ -1272,7 +1310,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           </div>
         </Modal>
       )}
-      {ctx.gameover && <GameOver G={G} me={me} minutes={elapsedMin} onExit={onExit} />}
+      {ctx.gameover && <GameOver G={G} me={me} minutes={elapsedMin} onExit={onExit} spectator={spectator} />}
     </div>
   );
 }

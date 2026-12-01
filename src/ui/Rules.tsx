@@ -2,6 +2,7 @@ import { Modal } from './GameScreen';
 import { CLASSIC_LABEL, COSTS, RESOURCES, RESOURCE_LABEL } from '../game/types';
 import { SECTOR_COLOR } from './theme';
 import { ResIcon } from './icons';
+import { PARODY_DISCLAIMER } from '../bots/founders';
 import { HintMode, getHintMode, setHintMode, usePrefs } from './prefs';
 
 const Cost = ({ k }: { k: keyof typeof COSTS }) => (
@@ -116,6 +117,9 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
         <p>
           <b>PMF:</b> first to a chain of 5 Features, taken by anyone with a longer one. <b>Board Control:</b> first to play 3 Hackers, taken by anyone who plays more.
         </p>
+        <h3>Founder bots</h3>
+        <p>Each bot plays its own way: some trade a lot, some rush Unicorns, some love a Hacker. Their lines are jokes about startup culture, not real quotes.</p>
+        <p className="disclaimer">{PARODY_DISCLAIMER}</p>
       </div>
     </Modal>
   );
