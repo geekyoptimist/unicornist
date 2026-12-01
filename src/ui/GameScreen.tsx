@@ -668,6 +668,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     else setRdPick(t);
   };
 
+  const [rdSheet, setRdSheet] = useState(false);
   const myRdGroups = useMemo(() => {
     const m: Record<string, { n: number; ready: number }> = {};
     for (const c of my?.rd || []) {
@@ -710,6 +711,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     setMode(mode === m ? null : m);
   };
   const endQuarter = () => {
+    // A double-click or double-tap on Roll lands here: give the roll a moment before End can fire
+    if (Date.now() - rolledAt.current < 900) return;
     sfx.click();
     setTradeOpen(false);
     setMode(null);
@@ -753,6 +756,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     else if (k === '2' && can.funding) toggleMode('funding');
     else if (k === '3' && can.unicorn) toggleMode('unicorn');
     else if (k === '4' && can.rd) (sfx.click(), moves.buyRD());
+    else if (k === 'd' && my.rd.length) setRdSheet(true);
   };
   useEffect(() => {
     // Window level, capture phase: shortcuts work wherever focus is, except while typing in a text field.
@@ -761,11 +765,9 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || typing(t)) return;
-      // Space/Enter on a focused button would click it too: let our shortcut win (modals keep normal buttons)
-      if ((e.key === ' ' || e.key === 'Enter') && t?.tagName === 'BUTTON' && !t.closest('.modal')) {
-        e.preventDefault();
-        t.blur();
-      }
+      // Space/Enter on a focused control belongs to that control (keyboard players press buttons this way).
+      // Mouse clicks blur buttons right away (below), so a focused button here was reached with Tab.
+      if ((e.key === ' ' || e.key === 'Enter') && t && t !== document.body && t.closest?.('button, a, summary, label, [role="tab"], [tabindex]:not(canvas)')) return;
       keyRef.current?.(e);
     };
     // A mouse click shouldn't leave focus parked on a HUD button (it would swallow the next Space)
@@ -851,10 +853,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                 <div className="offer-head">
                   <Avatar G={G} pid={o.from} size={26} /> {G.players[o.from].name} sends a term sheet
                 </div>
-                {G.players[o.from].isBot && <div className="offer-clock" title="Paused while you're on it" style={{ animationDuration: `${HUMAN_OFFER_WINDOW_MS}ms` }} />}
+                {G.players[o.from].isBot && <div className="offer-clock" title="Paused while you're on it" style={{ animationDuration: `${HUMAN_OFFER_WINDOW_MS}ms`, ['--clock' as any]: `${HUMAN_OFFER_WINDOW_MS}ms` }} />}
                 <div className="offer-body">
-                  <span>You get</span> <CostRow cost={o.give} />
                   <span>You give</span> <CostRow cost={o.want} />
+                  <span>You get</span> <CostRow cost={o.give} />
                 </div>
                 <div className="offer-actions">
                   <button className="btn primary" disabled={!canPay} onClick={() => (sfx.click(), moves.respondOffer(o.id, true))}>
@@ -920,8 +922,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
               <Avatar G={G} pid={o.from} size={26} /> {G.players[o.from].name} counters
             </div>
             <div className="offer-body">
-              <span>You get</span> <CostRow cost={o.give} />
               <span>You give</span> <CostRow cost={o.want} />
+              <span>You get</span> <CostRow cost={o.give} />
             </div>
             <div className="offer-actions">
               <button className="btn primary" disabled={!canAfford(my.hand, o.want)} onClick={() => moves.acceptOffer(o.id)}>
@@ -975,16 +977,19 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   return (
     <div className={`game ${isMyTurn ? 'my-turn' : ''} ${phone ? 'phone' : ''}`} style={{ ['--dock-h' as any]: `${dockH}px` }}>
       {props.online && props.isConnected === false && <div className="net-banner" role="status">Reconnecting to the room…</div>}
+      <div className="rotate-hint">
+        Turn your phone upright to play 📱
+      </div>
       <div className="board-wrap">
         <Board3D G={G} pick={pick} fx={G.fx} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={phone || isTouch} />
       </div>
-      <button className="recenter" style={{ bottom: dockH + 4, right: phone ? 10 : inset.right + 4 }} onClick={() => setRecenterKey((k) => k + 1)} title="Recenter the board" aria-label="Recenter the board">
+      {!(phone && logOpen) && <button className="recenter" style={{ bottom: dockH + 4, right: phone ? 10 : inset.right + 4 }} onClick={() => setRecenterKey((k) => k + 1)} title="Recenter the board" aria-label="Recenter the board">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
           <circle cx="12" cy="12" r="6" />
           <circle cx="12" cy="12" r="1.6" fill="currentColor" />
           <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
         </svg>
-      </button>
+      </button>}
 
       <header className="topbar" ref={topRef}>
         <button className="logo" onClick={() => (spectator || ctx.gameover ? onExit() : setLeaveOpen(true))} title="Leave game">
@@ -1187,16 +1192,20 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           </div>
           {Object.keys(myRdGroups).length > 0 && (
             <div className="rds">
-              {Object.entries(myRdGroups).map(([t, g]) => {
-                const playable = rdPlayable(t as RDType);
+              {(() => {
+                // One tile for all your R&D cards (never clipped, however many kinds you hold); it opens the card sheet
+                const n = my.rd.length;
+                const anyPlayable = Object.keys(myRdGroups).some((t) => rdPlayable(t as RDType));
+                const kinds = Object.keys(myRdGroups);
+                const single = kinds.length === 1 ? (kinds[0] as RDType) : null;
                 return (
-                  <button key={t} className={`rdcard ${playable ? 'ready' : ''}`} disabled={!playable} onClick={() => playRD(t as RDType)} title={RD_TEXT[t as RDType]}>
-                    <span className="rd-n">{g.n > 1 ? `×${g.n}` : ''}</span>
-                    <span className="rd-t">{RD_LABEL[t as RDType]}</span>
-                    <span className="rd-s">{t === 'patent' ? '+$100M' : playable ? 'Play' : g.ready && !rdUsable(t as RDType) ? 'No legal move' : g.ready ? (G.rdPlayedThisTurn ? 'Next quarter' : 'Your quarter') : 'Next quarter'}</span>
+                  <button className={`rdcard ${anyPlayable ? 'ready' : ''}`} onClick={() => (sfx.click(), setRdSheet(true))} title="Your R&D cards (D)" aria-label={`R&D cards: ${n}${anyPlayable ? ', one is ready to play' : ''}`}>
+                    <span className="rd-n">{n > 1 ? `×${n}` : ''}</span>
+                    <span className="rd-t">{single ? RD_LABEL[single] : 'R&D'}</span>
+                    <span className="rd-s">{anyPlayable ? 'Play' : single === 'patent' ? '+$100M' : 'View'}</span>
                   </button>
                 );
-              })}
+              })()}
             </div>
           )}
         </div>
@@ -1285,6 +1294,54 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         />
       )}
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
+      {rdSheet && (
+        <Modal title="Your R&D cards" onClose={() => setRdSheet(false)}>
+          <ul className="rd-sheet">
+            {Object.entries(myRdGroups).map(([t, g]) => {
+              const type = t as RDType;
+              const playable = rdPlayable(type);
+              const status =
+                type === 'patent'
+                  ? 'Counts +$100M for you. Rivals see it when the game ends.'
+                  : playable
+                    ? null
+                    : g.ready === 0
+                      ? 'Playable next quarter (not the quarter you buy it).'
+                      : G.rdPlayedThisTurn
+                        ? 'One R&D card per quarter: play it next quarter.'
+                        : !isMyTurn
+                          ? 'Play it on your own quarter.'
+                          : !rdUsable(type)
+                            ? 'No legal move for it right now.'
+                            : 'Roll first, or play a Hacker before rolling.';
+              return (
+                <li key={t} className={playable ? 'ready' : ''}>
+                  <div>
+                    <b>
+                      {RD_LABEL[type]}
+                      {g.n > 1 ? ` ×${g.n}` : ''}
+                    </b>
+                    {classicRD[type] && classicHints() && <span className="muted"> (classic: {classicRD[type]})</span>}
+                    <p>{RD_TEXT[type]}</p>
+                    {status && <p className="muted small">{status}</p>}
+                  </div>
+                  {playable && (
+                    <button
+                      className="btn primary"
+                      onClick={() => {
+                        setRdSheet(false);
+                        playRD(type);
+                      }}
+                    >
+                      Play
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Modal>
+      )}
       {intro && !ctx.gameover && (
         <Modal title="Welcome, founder" onClose={closeIntro}>
           <ul className="intro">
@@ -1367,9 +1424,30 @@ export function Modal({ title, children, onClose, wide }: { title: string; child
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // Move focus into the dialog, keep Tab inside it, and hand focus back to whatever opened it
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const el = box.current;
+    (el?.querySelector<HTMLElement>('button:not([disabled]), [href], input, select') || el)?.focus({ preventScroll: true });
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !el) return;
+      const f = Array.from(el.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, select, [tabindex]:not([tabindex="-1"])'));
+      if (!f.length) return;
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
+      else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
+    };
+    el?.addEventListener('keydown', trap);
+    return () => {
+      el?.removeEventListener('keydown', trap);
+      if (opener && document.contains(opener) && opener !== document.body) opener.focus({ preventScroll: true });
+    };
+  }, []);
   return (
     <div className="modal-bg" onClick={onClose}>
-      <div className={`modal ${wide ? 'wide' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
+      <div ref={box} tabIndex={-1} className={`modal ${wide ? 'wide' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
           {onClose && (
@@ -1438,6 +1516,8 @@ function valuationBreakdown(G: G, pid: string, self: boolean): string {
   const v = self ? valuation(G, pid) : publicValuation(G, pid);
   return `Valuation ${money(v)} (${v} of ${G.options.target} points to IPO)${parts.length ? `: ${parts.join(', ')}` : ''}`;
 }
+
+const classicRD: Partial<Record<RDType, string>> = { hacker: 'knight', patent: 'victory point', grant: 'year of plenty', hackathon: 'road building', takeover: 'monopoly' };
 
 function ResourcePicker({ type, bank, onPick, onClose }: { type: RDType; bank: Hand; onPick: (r: Resource[]) => void; onClose: () => void }) {
   const [sel, setSel] = useState<Resource[]>([]);

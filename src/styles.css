@@ -775,7 +775,10 @@ button {
   justify-items: center;
   cursor: pointer;
   min-width: 82px;
-  opacity: 0.55;
+  overflow: hidden;
+}
+.build:not(.can):not(.active) > :not(.build-need) {
+  opacity: 0.5;
 }
 .build.can {
   opacity: 1;
@@ -1152,6 +1155,68 @@ button {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+  /* the term-sheet countdown is information, not decoration: keep it */
+  .offer-clock {
+    animation-duration: var(--clock, 6s) !important;
+  }
+}
+
+/* R&D card sheet */
+.rd-sheet {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.rd-sheet li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #f6f3ff;
+}
+.rd-sheet li.ready {
+  background: var(--hl);
+}
+.rd-sheet p {
+  margin: 4px 0 0;
+}
+.rd-sheet .small {
+  font-size: 12.5px;
+}
+
+/* touch: comfortable targets */
+@media (pointer: coarse) {
+  .stepper .btn,
+  .tab,
+  .offer-actions .btn,
+  .modal-head .btn.icon {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* phone held sideways: the HUD needs portrait, so ask for it instead of showing a broken layout */
+.rotate-hint {
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .rotate-hint {
+    display: grid;
+    place-items: center;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: var(--paper);
+    text-align: center;
+    padding: 24px;
+    font-weight: 800;
+    font-size: 20px;
+  }
 }
 
 /* ---------- phones (home) ---------- */
@@ -1221,9 +1286,9 @@ button {
   line-height: 1;
 }
 .build-need {
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #b42318;
+  font-size: 11px;
+  font-weight: 800;
+  color: #a1140b;
   line-height: 1.1;
   max-width: 110px;
   text-align: center;
@@ -1825,7 +1890,7 @@ kbd {
   animation: pop 0.2s ease-out, shake 0.15s 0.2s 2;
 }
 .toast.t-bad {
-  background: var(--red);
+  background: #c62828;
 }
 @keyframes shake {
   25% {
@@ -2140,7 +2205,7 @@ kbd {
     display: none;
   }
   .build-need {
-    font-size: 9px;
+    font-size: 10.5px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2199,6 +2264,13 @@ kbd {
   .build {
     width: 104px;
     min-width: 0;
+  }
+  /* a lone icon means 1, so 4-cost Funding fits its button at every width */
+  .build .chip-s.n1 {
+    padding: 1px;
+  }
+  .build .chip-s.n1 b {
+    display: none;
   }
   .build .cost {
     flex-wrap: nowrap;
