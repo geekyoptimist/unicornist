@@ -204,10 +204,10 @@ export function clearLocationRun() {
 }
 
 /** One line for the result screen: how my run stacks up against the challenger's. */
-export function versus(mine: RunScore, theirs: RunScore, by: string) {
+export function versus(mine: RunScore, theirs: RunScore, by: string, meLabel = 'You') {
   const c = compareScores(mine, theirs);
   const desc = (s: RunScore) => (s.won ? `IPO in ${s.quarters} quarters` : `$${s.val * 100}M, #${s.rank}`);
-  return { iWin: c < 0, tie: c === 0, line: `You: ${desc(mine)} · ${by}: ${desc(theirs)}` };
+  return { iWin: c < 0, tie: c === 0, line: `${meLabel}: ${desc(mine)} · ${by}: ${desc(theirs)}`, postLine: `Me: ${desc(mine)} · ${by}: ${desc(theirs)}` };
 }
 
 // ---------- founder trophies ----------

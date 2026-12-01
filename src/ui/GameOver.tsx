@@ -337,7 +337,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
     if (viral?.dailyText) return `${viral.dailyText}\n\nSame board for everyone today. Beat me:`;
     const who = viral?.startup ? `${viral.startup} IPO'd` : "I IPO'd";
     const dare = viral?.link ? ' Same board, same rivals. Beat my run:' : ' Think you can build a unicorn faster?';
-    if (viral?.vs) return viral.vs.iWin ? `I just beat ${viral.vs.by}'s Unicornist run. ${viral.vs.line}.${dare}` : `${viral.vs.by}'s Unicornist run still stands. ${viral.vs.line}.${dare}`;
+    if (viral?.vs) return viral.vs.iWin ? `I just beat ${viral.vs.by}'s Unicornist run. ${viral.vs.postLine}.${dare}` : `${viral.vs.by}'s Unicornist run still stands. ${viral.vs.postLine}.${dare}`;
     if (iWon) return `${who} at ${money(valuation(G, pov))} in ${minutes} min on Unicornist${rivalNames.length ? `, beating ${listNames(rivalNames)}` : ''}.${stat}${dare}`;
     return `${winner.name} beat me to IPO on Unicornist. I got to ${money(valuation(G, pov))}.${stat}${viral?.link ? ' Can you do better? Same board:' : ' Rematch?'}`;
   }, [iWon]); // eslint-disable-line react-hooks/exhaustive-deps
