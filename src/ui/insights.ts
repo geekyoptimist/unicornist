@@ -26,7 +26,7 @@ function ownInsights(G: G, pid: string, voice: Voice): Insight[] {
   const nameOf = (p: string) => G.players[p]?.name ?? 'Someone';
   const I = voice === 'me' ? 'me' : voice === 'you' ? 'you' : G.players[pid]?.name.split(' ')[0] ?? 'them';
 
-  if (s.hacked >= 2) add('hacked', '!', won ? `Got hacked ${s.hacked} times and still IPO'd` : `Got hacked ${s.hacked} times. The Hack had a favourite`, (won ? 14 : 8) + s.hacked * 6);
+  if (s.hacked >= 2) add('hacked', '!', won ? `Got hacked ${s.hacked} times and still IPO'd` : `Got hacked ${s.hacked} times. The Hack had a favorite`, (won ? 14 : 8) + s.hacked * 6);
   if (s.trades >= 3) add('deals', '⇄', `Closed ${s.trades} B2B deals. Networking pays`, 6 + s.trades * 4);
   if (s.longestChain >= 5) add('chain', '━', `Longest Feature chain: ${s.longestChain}`, 8 + (s.longestChain - 4) * 6);
   if (s.bestHaul >= 4) add('haul', '+', `Biggest single-roll haul: +${s.bestHaul} cards`, 4 + (s.bestHaul - 3) * 9);

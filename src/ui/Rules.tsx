@@ -25,6 +25,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
         <p className="lead">
           Grow your startup to a <b>$1B valuation</b> (10 points, $100M each) on your own quarter and you IPO and win.
         </p>
+        <p className="tldr">Roll → collect → trade → build. First to $1B wins.</p>
         <h3>Each Quarter</h3>
         <ol>
           <li>Roll the market. Every tile showing that number pays Revenue: 1 card per Funding next to it, 2 per Unicorn.</li>
@@ -49,7 +50,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <h3>Know the classic hex trading game?</h3>
-        <p className="muted">Same economy, startup names. Each resource keeps its classic colour.</p>
+        <p className="muted">Same economy, startup names. Each resource keeps its classic color.</p>
         <table className="rules-table classic">
           <tbody>
             {RESOURCES.map((r) => (
@@ -186,7 +187,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
         <h3>Seed Round</h3>
         <p>Place a Funding and a Feature touching it, in snake order (1-2-3-4, then 4-3-2-1). Your second Funding pays 1 card from each tile it touches. You have 15 Features, 5 Fundings and 4 Unicorns.</p>
         <h3>Rolling a 7</h3>
-        <p>Nobody gets Revenue. Anyone holding more than 7 cards discards half, rounded down (Burn Rate). The roller moves the Hack to another tile, which stops paying, and steals a card from someone there (Data Breach).</p>
+        <p>Nobody gets Revenue. Anyone holding more than 7 cards discards half, rounded down (Burn Rate). The roller moves the Hack to another tile, which stops paying, and steals a card from someone there (Data Breach). So holding more than 7 cards is a risk.</p>
         <h3>Trading</h3>
         <p>
           <b>B2B Deal:</b> after you roll, send a term sheet to everyone and close with whoever accepts. Rivals can only trade with the founder whose quarter it is. <b>Open Market:</b> 4 of one kind for 1. <b>Accelerators</b> on the coast give 3:1 or 2:1 if you build next to them.

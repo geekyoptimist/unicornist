@@ -376,7 +376,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           setRolling(true);
           setTimeout(() => setRolling(false), 650);
           if (e.data.total === 7) {
-            setTimeout(() => setBanner({ text: '7: Burn Rate and the Hack', key: e.seq, kind: 'hack' }), 500);
+            setTimeout(() => setBanner({ text: '7 rolled', sub: handSize(my?.hand || emptyHand()) > 7 && !spectator ? `You hold more than 7 cards: burn half · the Hack moves` : 'Over 7 cards burn half · the Hack moves', key: e.seq, kind: 'hack' }), 500);
             if (e.pid) line(e.pid, 'roll7');
           } else if (e.pid === me && !spectator) {
             const seq = e.seq;
@@ -413,8 +413,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           break;
         case 'steal':
           sfx.steal();
-          if (!spectator && e.data.victim === me) setToast({ text: `−1 ${RESOURCE_LABEL[e.data.res as Resource]} to ${p?.name}`, key: e.seq, kind: 'bad' });
-          else if (!spectator && e.pid === me) setToast({ text: `You stole 1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq });
+          if (!spectator && e.data.victim === me) setToast({ text: `${p?.name} hacked you: −1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq, kind: 'bad' });
+          else if (!spectator && e.pid === me) setToast({ text: `You hacked ${G.players[e.data.victim]?.name}: +1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq });
           line(e.data.victim, 'hacked');
           break;
         case 'trade':
@@ -427,10 +427,19 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         case 'rd':
           sfx.rd();
           if (e.pid && e.data?.bought && e.pid !== me && e.seq % 2 === 0) line(e.pid, 'rd');
+          if (e.pid === me && e.data?.bought && !spectator) {
+            const c = G.players[me]?.rd[G.players[me].rd.length - 1];
+            if (c && c.type !== ('hidden' as any)) setToast({ text: `You drew ${RD_LABEL[c.type]}: ${RD_TEXT[c.type]}${c.type === 'patent' ? '' : ' Playable from next quarter.'}`, key: e.seq });
+          }
           break;
         case 'bonus':
           sfx.unicorn();
-          setBanner({ text: `${p?.name} ${e.data.bonus === 'pmf' ? 'hits PMF' : 'takes Board Control'} (+$200M)`, key: e.seq, kind: 'bonus' });
+          setBanner({
+            text: `${p?.name} ${e.data.bonus === 'pmf' ? 'hits PMF' : 'takes Board Control'} (+$200M)`,
+            sub: e.data.bonus === 'pmf' ? 'Longest Feature chain (5+). A longer chain takes it.' : 'Most Hackers played (3+). Play more to take it.',
+            key: e.seq,
+            kind: 'bonus',
+          });
           if (e.pid && e.data.bonus === 'pmf') line(e.pid, 'pmf');
           if (e.data?.prev && e.data.prev !== e.pid) line(e.data.prev, 'raceLost');
           break;
@@ -628,7 +637,9 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     }
     switch (G.stage) {
       case 'setupFunding':
-        return G.setupIndex < G.order.length ? 'Seed Round: place your first Funding on a glowing spot' : 'Place your second Funding. You collect what touches it.';
+        return G.setupIndex < G.order.length
+          ? 'Seed Round (1 of 2): place a Funding on a glowing spot. More dots on a number = rolled more often.'
+          : 'Seed Round (2 of 2): place your second Funding. It pays 1 card from each tile it touches.';
       case 'setupFeature':
         return 'Now place a Feature next to it';
       case 'preroll':
@@ -791,7 +802,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   };
   const speedBtn = props.solo && (
     <button className="btn ghost" title="Bot speed" onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(getSpeed() as any) + 1) % SPEEDS.length])}>
-      Bots {getSpeed()}x
+      Bot speed {getSpeed()}x
     </button>
   );
   const autoRollBtn = (
@@ -1061,7 +1072,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         {(phone ? chipOrder : order).map((pid) => {
           const p = G.players[pid];
           const col = PLAYER_COLORS[p.color];
-          const val = pid === me ? valuation(G, pid) : publicValuation(G, pid);
+          // At game over hidden Patents are revealed, so every card shows the true valuation
+          const val = pid === me || ctx.gameover ? valuation(G, pid) : publicValuation(G, pid);
           const cards = p.handCount ?? handSize(p.hand);
           const stats = (
             <div className="pstats">
@@ -1653,7 +1665,7 @@ function TradePanel({
               onClose();
             }}
           >
-            {counter ? 'Send counter' : 'Send term sheet'}
+            {handSize(g) < 1 ? 'Pick what you give' : handSize(want) < 1 ? 'Pick what you want' : counter ? 'Send counter' : 'Send term sheet'}
           </button>
         </>
       ) : (

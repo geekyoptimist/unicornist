@@ -729,6 +729,15 @@ button {
   position: relative;
   padding: 4px;
 }
+.rdcard .rd-t {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+  line-height: 1.05;
+}
+.tldr {
+  font-weight: 800;
+}
 .rdcard.ready {
   background: var(--hl);
   box-shadow: var(--shadow);

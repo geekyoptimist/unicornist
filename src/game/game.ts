@@ -578,7 +578,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       p.piecesLeft.unicorn -= 1;
       p.piecesLeft.funding += 1;
       st(G, playerID).built += 1;
-      log(G, playerID, `${says(G, playerID, 'becomes', 'become')} a Unicorn (+$200M).`, 'build');
+      log(G, playerID, `${says(G, playerID, 'upgrades', 'upgrade')} to a Unicorn (+$100M).`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'unicorn', vertex: vid } });
       checkWin(G, playerID);
     },
