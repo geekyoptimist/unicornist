@@ -155,7 +155,8 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   };
   const [wake, setWake] = useState('');
   const [name, setName] = useState<string>(store<string>('uni-name') || '');
-  const [picked, setPicked] = useState<string[]>(['jobs', 'zuckerberg', 'bezos']);
+  const [picked, setPicked] = useState<string[]>(() => (store<string[]>('uni-picked') || ['jobs', 'zuckerberg', 'bezos']).filter((id) => PERSONA_BY_ID[id]));
+  const [pickOpen, setPickOpen] = useState(false);
   const [rules, setRules] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -180,6 +181,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   };
   const startSolo = () => {
     begin();
+    store('uni-picked', picked);
     onSolo(seatsFor(picked.length >= 2 ? picked : ['jobs', 'zuckerberg']), options);
   };
   const startDaily = () => {
@@ -285,20 +287,28 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         </section>
         <section className="mode">
           <h2>Play vs founder bots</h2>
-          <FounderPicker
-            picked={picked}
-            onToggle={toggle}
-            onRandom={() => {
-              sfx.click();
-              setPicked(randomLineup(3));
-            }}
-            hint="Pick 2 or 3 rivals."
-            trophies
-          />
-          <OptionsPicker value={options} onChange={changeOptions} />
           <button className="btn primary big wide" onClick={startSolo} disabled={picked.length < 2}>
-            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${picked.length} bots`}
+            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${listFirst(picked)}`}
           </button>
+          <button type="button" className="btn wide change-rivals" onClick={() => setPickOpen((o) => !o)} aria-expanded={pickOpen}>
+            {pickOpen ? 'Done choosing rivals' : 'Change rivals and options'}
+          </button>
+          {pickOpen && (
+            <>
+              <FounderPicker
+                picked={picked}
+                onToggle={toggle}
+                onRandom={() => {
+                  sfx.click();
+                  setPicked(randomLineup(3));
+                }}
+                hint="Pick 2 or 3 rivals."
+                trophies
+              />
+              <OptionsPicker value={options} onChange={changeOptions} />
+            </>
+          )}
+          {!pickOpen && <TrophyLine />}
         </section>
 
         {ONLINE_ENABLED && (
@@ -384,6 +394,30 @@ function FounderPicker({ picked, onToggle, onRandom, hint, compact, trophies }: 
       )}
       <p className="disclaimer">{PARODY_DISCLAIMER}</p>
     </div>
+  );
+}
+
+/** "Jobs, Bezos and Zuckerberg" from persona ids (surnames keep the button short). */
+function listFirst(ids: string[]) {
+  const n = ids.map((id) => PERSONA_BY_ID[id].name.split(' ').slice(-1)[0]);
+  return n.length <= 1 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+}
+
+/** Compact trophy summary for the home screen when the picker is closed. */
+function TrophyLine() {
+  const count = useMemo(() => trophyCount(), []);
+  const nem = useMemo(() => nemesis(), []);
+  if (!count && !nem) return null;
+  return (
+    <p className="trophy-line">
+      <b>🏆 {count}/8 founders beaten</b>
+      {nem && (
+        <>
+          {' · '}
+          <span className="nemesis">Nemesis: {PERSONA_BY_ID[nem.id].name}</span>
+        </>
+      )}
+    </p>
   );
 }
 

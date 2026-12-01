@@ -2800,3 +2800,25 @@ kbd {
   z-index: 50;
   box-shadow: var(--shadow-lg);
 }
+.change-rivals {
+  margin-top: 8px;
+  min-height: 44px;
+}
+/* Comfortable touch targets for game options */
+.options summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.options .check {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.options .check input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
