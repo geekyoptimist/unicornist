@@ -1619,11 +1619,14 @@ kbd {
   font-size: 15px;
   padding: 8px 16px;
   text-align: center;
+  line-height: 1.25;
+  min-width: 0;
+}
+.prompt-t {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  line-height: 1.25;
 }
 .roll-btn {
   animation: pulse-once 0.9s ease-in-out 2;
@@ -2146,5 +2149,132 @@ kbd {
   .recenter {
     width: 44px;
     height: 44px;
+  }
+}
+
+/* keep the build strip a fixed width so the centre strip (dice, prompt, main action) always has room */
+@media (min-width: 821px) {
+  .build {
+    width: 104px;
+    min-width: 0;
+  }
+  .build .cost {
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+  .build .chip-s {
+    padding: 2px 4px 2px 2px;
+  }
+  .build-need {
+    max-width: 98px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .trade-btn {
+    min-width: 72px;
+  }
+  .act .btn.big {
+    padding: 10px 16px;
+    font-size: 17px;
+    white-space: nowrap;
+  }
+}
+.toast {
+  animation: toast-in 0.22s ease-out;
+}
+.toast.t-why {
+  animation: toast-in 0.22s ease-out, shake 0.15s 0.22s 2;
+}
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, -6px) scale(0.9);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 1;
+  }
+}
+.toast.t-why {
+  top: auto;
+  bottom: calc(var(--dock-h, 170px) + 14px);
+}
+
+/* compact desktop (laptops): smaller cards, dice and builds so the one-row dock still fits */
+@media (min-width: 1241px) and (max-width: 1440px) {
+  .hand-wrap {
+    padding: 6px;
+  }
+  .hand-wrap .hand {
+    gap: 5px;
+  }
+  .card {
+    width: 52px;
+  }
+  .card-ico .res-icon {
+    width: 24px;
+    height: 24px;
+  }
+  .rdcard {
+    width: 70px;
+    height: 84px;
+  }
+  .rds {
+    max-width: 76px;
+  }
+  .dice .die {
+    width: 50px;
+    height: 50px;
+    padding: 5px;
+  }
+  .dice .die span {
+    margin: 2px;
+  }
+  .total {
+    width: 34px;
+    height: 34px;
+    font-size: 19px;
+  }
+  .center {
+    gap: 10px;
+  }
+  .act .prompt {
+    font-size: 14px;
+    padding: 7px 12px;
+  }
+  .act .btn.big {
+    font-size: 16px;
+    padding: 8px 12px;
+  }
+  .build {
+    width: 92px;
+    padding: 4px 4px;
+  }
+  .build .chip-s {
+    font-size: 10px;
+    padding: 1px 3px 1px 1px;
+  }
+  .build .chip-s .res-icon {
+    width: 13px;
+    height: 13px;
+  }
+  .builds {
+    gap: 5px;
+    padding: 6px;
+  }
+  .trade-btn {
+    min-width: 62px;
+  }
+  /* a lone icon means 1 */
+  .build .chip-s.n1 {
+    padding: 1px;
+  }
+  .build .chip-s.n1 b {
+    display: none;
+  }
+  .act kbd {
+    display: none;
   }
 }

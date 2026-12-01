@@ -44,7 +44,7 @@ function CameraRig({ G, inset, recenterKey, onHexClick }: { G: G; inset?: BoardI
   const radius = useMemo(() => {
     let r = 0;
     for (const v of board.vertices) r = Math.max(r, Math.hypot(v.x, v.y));
-    return r + 0.75;
+    return r + 1.0;
   }, [board]);
   const ins = inset || { top: 0, right: 0, bottom: 0, left: 0 };
   const key = `${size.width}x${size.height}:${ins.top},${ins.right},${ins.bottom},${ins.left}:${radius.toFixed(2)}`;

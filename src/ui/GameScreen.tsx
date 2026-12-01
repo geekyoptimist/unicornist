@@ -393,6 +393,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     if (spectator || isMyTurn || G.stage !== 'main') return;
     for (const o of incomingAll) {
       if (!skipOffer(o) || autoDeclined.current.has(o.id)) continue;
+      // Bots already skip founders who visibly hold too few cards: no answer needed (avoids racing their close).
+      if (handSize(my.hand) < handSize(o.want)) continue;
       autoDeclined.current.add(o.id);
       moves.respondOffer(o.id, false);
     }
@@ -483,7 +485,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         return G.discardPending[me] ? `Burn Rate: discard ${G.discardPending[me]} cards` : 'Waiting for others to discard…';
       case 'moveHack':
         return allProtected
-          ? 'Every founder is ≤$200M and protected: park the Hack on any open tile'
+          ? 'All rivals are ≤$200M and protected: park the Hack on an open tile'
           : protectedRivals.length
             ? `Hack a rival: tap a glowing tile (${protectedRivals.map((p) => G.players[p].name).join(', ')} protected)`
             : 'Hack a rival: tap a glowing tile';
@@ -926,7 +928,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   {stats}
                 </div>
               )}
-              {bubbles[pid] && (
+              {bubbles[pid] && (!phone || bubbles[pid].key === Math.max(...Object.values(bubbles).map((b) => b.key))) && (
                 <div className="bubble" key={bubbles[pid].key}>
                   {bubbles[pid].text}
                 </div>
@@ -1009,9 +1011,11 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
             </div>
           )}
           <div className="act">
-            <div className="prompt">{prompt}</div>
+            <div className="prompt" title={prompt}>
+              <span className="prompt-t">{prompt}</span>
+            </div>
             <div className="act-btns">
-              {(mode || tradeOpen) && (
+              {(mode || (tradeOpen && !phone)) && (
                 <button className="btn ghost tap" onClick={() => (setMode(null), setPivotSel([]), setTradeOpen(false))}>
                   Cancel {kbd('Esc')}
                 </button>
