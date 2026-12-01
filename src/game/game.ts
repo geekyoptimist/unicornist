@@ -54,7 +54,7 @@ export interface SetupData {
   options?: Partial<GameOptions>;
 }
 
-const DEFAULT_OPTIONS: GameOptions = { balancedDice: false, friendlyHack: true, target: 10 };
+const DEFAULT_OPTIONS: GameOptions = { balancedDice: false, friendlyHack: false, target: 10 };
 
 const RD_DECK: RDType[] = [
   ...Array(13).fill('hacker'),

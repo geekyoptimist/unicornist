@@ -370,6 +370,22 @@ button {
   padding: 6px 14px;
   border-radius: 999px;
 }
+.rematch-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 70;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 6px 8px;
+  box-shadow: var(--shadow-lg);
+  font-weight: 700;
+}
+.rematch-bar > span {
+  padding: 0 12px;
+}
 .room-settings {
   font-size: 13px;
   margin: 4px 0 8px;

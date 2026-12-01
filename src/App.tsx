@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { Client } from 'boardgame.io/react';
 import { Local, SocketIO } from 'boardgame.io/multiplayer';
 import { LobbyClient } from 'boardgame.io/client';
@@ -131,7 +131,7 @@ function OptionsPicker({ value, onChange }: { value: Partial<GameOptions>; onCha
         Balanced dice (every total comes up as often as the odds say)
       </label>
       <label className="check">
-        <input type="checkbox" checked={value.friendlyHack ?? true} onChange={(e) => onChange({ ...value, friendlyHack: e.target.checked })} />
+        <input type="checkbox" checked={value.friendlyHack ?? false} onChange={(e) => onChange({ ...value, friendlyHack: e.target.checked })} />
         Too small to hack (founders at $200M or less are safe)
       </label>
     </details>
@@ -190,6 +190,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
       const hostName = name.trim() || 'Host';
       const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: '0', playerName: hostName });
       store(`uni-room-${matchID}`, { playerID: '0', credentials: j.playerCredentials, name: hostName });
+      store(`uni-opts-${matchID}`, { options: { ...options, turnSeconds: ROOM_TURN_SECONDS } });
       onRoom(matchID);
     } catch (e: any) {
       setErr("Couldn't reach the game server. Try again in a moment, or play solo.");
@@ -381,6 +382,14 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
     }
   };
 
+  // Following the host into a rematch: take a seat without another click
+  const auto = useRef(false);
+  useEffect(() => {
+    if (creds || !match || auto.current || store<string>('uni-autojoin') !== matchID) return;
+    auto.current = true;
+    localStorage.removeItem('uni-autojoin');
+    join();
+  }, [match, creds]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!creds && watch) return <OnlineGame matchID={matchID} creds={null} onExit={onExit} />;
   const full = !!match && match.players.every((p: any) => p.name);
   if (!creds && gone) {
@@ -476,7 +485,32 @@ function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCr
     return () => stopRoomBots(matchID);
   }, [matchID, creds?.playerID]);
   const invite = `${location.origin}${location.pathname}#/room/${matchID}`;
-  return <ClientC matchID={matchID} playerID={creds?.playerID} credentials={creds?.credentials} onExit={onExit} online inviteUrl={invite} />;
+  const rematch = useMemo(
+    () =>
+      creds
+        ? {
+            host: creds.playerID === '0',
+            find: async () => (await (await fetch(`${SERVER}/rematch/${matchID}`)).json()).matchID as string | null,
+            start: async () => {
+              const lobby = new LobbyClient({ server: SERVER });
+              const old = await lobby.getMatch(GAME_NAME, matchID);
+              const st = store<{ options?: any }>(`uni-opts-${matchID}`);
+              const { matchID: id } = await lobby.createMatch(GAME_NAME, { numPlayers: old.players.length, unlisted: true, setupData: { options: st?.options || { turnSeconds: ROOM_TURN_SECONDS } } });
+              const j = await lobby.joinMatch(GAME_NAME, id, { playerID: '0', playerName: creds.name });
+              store(`uni-room-${id}`, { playerID: '0', credentials: j.playerCredentials, name: creds.name });
+              store(`uni-opts-${id}`, st || { options: { turnSeconds: ROOM_TURN_SECONDS } });
+              await fetch(`${SERVER}/rematch/${matchID}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ playerID: creds.playerID, credentials: creds.credentials, matchID: id }) });
+              location.hash = `#/room/${id}`;
+            },
+            join: (id: string) => {
+              store('uni-autojoin', id);
+              location.hash = `#/room/${id}`;
+            },
+          }
+        : undefined,
+    [creds, matchID],
+  );
+  return <ClientC rematch={rematch} matchID={matchID} playerID={creds?.playerID} credentials={creds?.credentials} onExit={onExit} online inviteUrl={invite} />;
 }
 
 function RoomLobby(props: BoardProps<G> & ExtraProps) {

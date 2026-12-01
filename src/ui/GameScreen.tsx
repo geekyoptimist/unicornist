@@ -35,6 +35,8 @@ export interface ExtraProps {
   turnSeconds?: number;
   solo?: boolean;
   onGameOver?: () => void;
+  /** Online rooms: open a rematch with the same seats (host), or follow the host into it (everyone else). */
+  rematch?: { host: boolean; start: () => Promise<void>; find: () => Promise<string | null>; join: (id: string) => void };
 }
 
 type Mode = null | 'feature' | 'funding' | 'unicorn' | 'pivot';
@@ -1394,6 +1396,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         </Modal>
       )}
       {ctx.gameover && <GameOver G={G} me={me} minutes={elapsedMin} onExit={onExit} spectator={spectator} />}
+      {ctx.gameover && props.rematch && !spectator && <RematchBar r={props.rematch} />}
     </div>
   );
 }
@@ -1509,6 +1512,36 @@ function DiscardSheet({ hand, need, sel, setSel, onDone }: { hand: Hand; need: n
       <button className="btn primary big wide" disabled={n !== need} onClick={() => onDone(sel)}>
         {n === need ? `Discard ${need}` : `Pick ${need - n} more`}
       </button>
+    </div>
+  );
+}
+
+function RematchBar({ r }: { r: NonNullable<ExtraProps['rematch']> }) {
+  const [next, setNext] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const look = () => r.find().then((id) => live && id && setNext(id)).catch(() => {});
+    look();
+    const iv = setInterval(look, 3000);
+    return () => {
+      live = false;
+      clearInterval(iv);
+    };
+  }, [r]);
+  return (
+    <div className="rematch-bar" role="status">
+      {next ? (
+        <button className="btn primary big" onClick={() => r.join(next)}>
+          Join the rematch
+        </button>
+      ) : r.host ? (
+        <button className="btn primary big" disabled={busy} onClick={() => (setBusy(true), r.start().catch(() => setBusy(false)))}>
+          {busy ? 'Opening…' : 'Rematch with this table'}
+        </button>
+      ) : (
+        <span>Waiting for the host to start a rematch…</span>
+      )}
     </div>
   );
 }

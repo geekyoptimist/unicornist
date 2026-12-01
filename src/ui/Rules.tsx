@@ -155,7 +155,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
             The R&amp;D deck has 25 cards: 13 Hackers, 5 Patents, 2 Grants, 2 Hackathons, 1 Hostile Takeover, plus two new cards, <b>Pivot</b> (swap the number tokens of two tiles you touch) and <b>Demo Day</b> (2:1 Open Market trades for one quarter).
           </li>
           <li>
-            Optional house rule <b>Too small to hack</b> (Game options, like a friendly robber): founders at $200M or less can't be stolen from, and tiles only they touch can't be hacked.
+            Optional house rule <b>Too small to hack</b> (off by default; turn it on in Game options, like a friendly robber): founders at $200M or less can't be stolen from, and tiles only they touch can't be hacked.
           </li>
           <li>Everything else plays like the classic game: costs, the 7, ports, bonuses and 10 points ($1B) to win on your own quarter.</li>
         </ul>

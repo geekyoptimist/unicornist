@@ -13,6 +13,8 @@ interface Db {
 }
 
 const running = new Map<string, () => void>();
+// Online rematch: old room id -> the new room the host opened, so everyone at the table can follow
+const rematches = new Map<string, string>();
 
 function readBody(req: NodeJS.ReadableStream, limit = 8192): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -45,6 +47,29 @@ export function roomBots(server: { db: Db }, port: number): Middleware {
   }, 30000).unref?.();
 
   return async (ctx, next) => {
+    const rm = /^\/rematch\/([\w-]+)$/.exec(ctx.path);
+    if (rm) {
+      ctx.set('Access-Control-Allow-Origin', '*');
+      if (ctx.method === 'GET') {
+        ctx.body = { matchID: rematches.get(rm[1]) || null };
+        return;
+      }
+      if (ctx.method !== 'POST') return next();
+      try {
+        const { playerID, credentials, matchID } = JSON.parse(await readBody(ctx.req));
+        const { metadata } = await server.db.fetch(rm[1], { metadata: true });
+        const ok = metadata && metadata.players?.[playerID]?.credentials === credentials && typeof matchID === 'string' && /^[\w-]+$/.test(matchID);
+        if (!ok) {
+          ctx.status = 403;
+          return;
+        }
+        if (!rematches.has(rm[1])) rematches.set(rm[1], matchID);
+        ctx.body = { matchID: rematches.get(rm[1]) };
+      } catch {
+        ctx.status = 400;
+      }
+      return;
+    }
     const m = /^\/bots\/([\w-]+)$/.exec(ctx.path);
     if (!m) return next();
     ctx.set('Access-Control-Allow-Origin', '*');
