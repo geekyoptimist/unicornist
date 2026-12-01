@@ -5,6 +5,17 @@ import { PLAYER_COLORS, money, INK, SECTOR_COLOR } from './theme';
 import { PARODY_DISCLAIMER, PERSONA_BY_ID } from '../bots/founders';
 import { Insight, pickInsights } from './insights';
 import { FounderBadge } from './FounderBadge';
+import { Challenge, challengeUrl, dailyShareText, getRun, getStartup, recordDaily, recordRivals, scoreOf, trophyCount, versus } from './run';
+import { PERSONAS } from '../bots/founders';
+
+/** Extra labels for the share card: which run it was, and the player's startup name. */
+export interface CardExtra {
+  tag?: string; // e.g. "Daily #14"
+  startup?: string;
+}
+
+// Results already recorded this session (guards against double renders)
+const recorded = new Set<string>();
 
 /** "A", "A and B", "A, B and C" */
 export function listNames(names: string[]) {
@@ -96,7 +107,7 @@ function sticker(g: CanvasRenderingContext2D, x: number, y: number, w: number, h
   g.stroke();
 }
 
-export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: number, insights: Insight[]) {
+export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: number, insights: Insight[], extra: CardExtra = {}) {
   const W = 1200;
   const H = 630;
   canvas.width = W;
@@ -148,7 +159,7 @@ export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: n
   g.stroke();
 
   // Meta pill
-  const meta = `${money(G.options.target)} IPO · ${minutes} min · ${G.turn} quarters`;
+  const meta = `${extra.tag ? `${extra.tag} · ` : ''}${money(G.options.target)} IPO · ${minutes} min · ${G.turn} quarters`;
   g.font = `600 22px ${FONT}`;
   const mw = g.measureText(meta).width + 36;
   sticker(g, W - 64 - mw, 46, mw, 44, 22, '#FFFFFF', 3, 3);
@@ -161,10 +172,13 @@ export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: n
   drawBadge(g, G, winnerId, L + 54, 176, 54);
   g.fillStyle = INK;
   g.font = `800 22px ${FONT}`;
-  const kicker = iWon ? 'IPO’D FIRST' : meIsPlayer ? 'IPO’D FIRST, BEATING ME' : 'IPO’D FIRST';
+  const showStartup = iWon && !!extra.startup;
+  const kicker = showStartup ? `${winner.name.toUpperCase()}’S STARTUP IPO’D FIRST` : iWon ? 'IPO’D FIRST' : meIsPlayer ? 'IPO’D FIRST, BEATING ME' : 'IPO’D FIRST';
+  fit(g, kicker, 800, 22, 14, colW - 128);
   g.fillText(kicker, L + 128, 158);
-  fit(g, winner.name, 800, 52, 30, colW - 128);
-  g.fillText(winner.name, L + 128, 210);
+  const headline = showStartup ? extra.startup! : winner.name;
+  fit(g, headline, 800, 52, 30, colW - 128);
+  g.fillText(headline, L + 128, 210);
 
   g.font = `800 132px ${FONT}`;
   const big = money(valuation(G, winnerId));
@@ -179,7 +193,7 @@ export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: n
 
   g.font = `600 30px ${FONT}`;
   const rivals = G.order.filter((p) => p !== winnerId).map((p) => (p === me ? 'me' : G.players[p].name));
-  const sub = iWon || !meIsPlayer ? `in ${minutes} min, beating ${listNames(rivals)}` : `I got to ${money(valuation(G, me))} in ${minutes} min. Rematch?`;
+  const sub = iWon || !meIsPlayer ? `in ${minutes} min, beating ${listNames(rivals)}` : `${extra.startup || 'I'} got to ${money(valuation(G, me))} in ${minutes} min. Rematch?`;
   wrap(g, sub, colW, 2).forEach((ln, i) => g.fillText(ln, L, 420 + i * 38));
 
   // Standings
@@ -253,6 +267,43 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
   const iWon = G.winner === pov;
   const winner = G.players[G.winner!];
   const cardInsights = useMemo(() => pickInsights(G, pov, spectator ? 'them' : 'me'), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Viral loops for solo games: record the result, build the challenge link and the daily share text
+  const viral = useMemo(() => {
+    const run = getRun();
+    if (!run.solo || spectator || !G.players[me]) return null;
+    const startup = getStartup();
+    const score = scoreOf(G, me);
+    const beat = G.order.filter((p) => p !== me && G.players[p].persona && (score.won || (G.winner !== p && valuation(G, me) > valuation(G, p)))).map((p) => G.players[p].name);
+    const key = `${run.seed}:${G.turn}:${G.winner}`;
+    let fresh: string[] = [];
+    let streak = 0;
+    if (!recorded.has(key)) {
+      recorded.add(key);
+      fresh = recordRivals(G, me);
+    }
+    if (run.kind === 'daily' && run.day) streak = recordDaily(run.day, score, beat).streak;
+    const bots = Object.keys(G.players)
+      .filter((p) => p !== me)
+      .sort((a, b) => Number(a) - Number(b))
+      .map((p) => G.players[p].persona!)
+      .filter(Boolean);
+    const link = run.seed ? challengeUrl({ seed: run.seed, bots, options: G.options, by: G.players[me].name, startup: startup || undefined, score, day: run.day } as Challenge) : null;
+    const counted = run.kind === 'daily' && run.day ? recordDaily(run.day, score, beat).results[run.day] : null;
+    const dailyText = counted && run.day ? dailyShareText(run.day, counted, counted.beat, streak, startup || undefined) : null;
+    const vs = run.kind === 'challenge' && run.challenge ? { ...versus(score, run.challenge.score, run.challenge.by), by: run.challenge.by } : null;
+    const tag = run.kind === 'daily' && run.day ? `Daily #${run.day}` : run.kind === 'challenge' ? `Challenge vs ${run.challenge?.by || 'a friend'}` : undefined;
+    return { run, startup, score, link, dailyText, vs, fresh, trophies: trophyCount(), tag };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [linkCopied, setLinkCopied] = useState<'' | 'link' | 'daily'>('');
+  const copyText = async (t: string, which: 'link' | 'daily') => {
+    try {
+      await navigator.clipboard.writeText(t);
+      setLinkCopied(which);
+      setTimeout(() => setLinkCopied(''), 1800);
+    } catch {
+      /* clipboard blocked: the text stays visible to copy by hand */
+    }
+  };
   const modalInsights = useMemo(() => pickInsights(G, pov, spectator ? 'them' : 'you'), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const t = setTimeout(() => setShow(true), 1400); // let the IPO moment breathe
@@ -263,7 +314,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
     let live = true;
     const draw = () => {
       if (!live || !ref.current) return;
-      drawCard(ref.current, G, pov, minutes, cardInsights);
+      drawCard(ref.current, G, pov, minutes, cardInsights, { tag: viral?.tag, startup: viral?.startup || undefined });
       try {
         setImg(ref.current.toDataURL('image/png'));
       } catch {
@@ -283,10 +334,14 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
   const text = useMemo(() => {
     const top = cardInsights[0]?.title;
     const stat = top ? ` Highlight: ${top}.` : '';
-    if (iWon) return `I IPO'd at ${money(valuation(G, pov))} in ${minutes} min on Unicornist${rivalNames.length ? `, beating ${listNames(rivalNames)}` : ''}.${stat} Think you can build a unicorn faster?`;
-    return `${winner.name} beat me to IPO on Unicornist. I got to ${money(valuation(G, pov))}.${stat} Rematch?`;
+    if (viral?.dailyText) return `${viral.dailyText}\n\nSame board for everyone today. Beat me:`;
+    const who = viral?.startup ? `${viral.startup} IPO'd` : "I IPO'd";
+    const dare = viral?.link ? ' Same board, same rivals. Beat my run:' : ' Think you can build a unicorn faster?';
+    if (viral?.vs) return viral.vs.iWin ? `I just beat ${viral.vs.by}'s Unicornist run. ${viral.vs.line}.${dare}` : `${viral.vs.by}'s Unicornist run still stands. ${viral.vs.line}.${dare}`;
+    if (iWon) return `${who} at ${money(valuation(G, pov))} in ${minutes} min on Unicornist${rivalNames.length ? `, beating ${listNames(rivalNames)}` : ''}.${stat}${dare}`;
+    return `${winner.name} beat me to IPO on Unicornist. I got to ${money(valuation(G, pov))}.${stat}${viral?.link ? ' Can you do better? Same board:' : ' Rematch?'}`;
   }, [iWon]); // eslint-disable-line react-hooks/exhaustive-deps
-  const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(SITE_URL)}`;
+  const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(viral?.link || SITE_URL)}`;
   const winnerPersona = winner.persona ? PERSONA_BY_ID[winner.persona] : null;
   const canCopy = typeof window !== 'undefined' && 'ClipboardItem' in window && !!navigator.clipboard?.write;
 
@@ -312,7 +367,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
       {show && (
         <div className="modal-bg">
           <div className="modal wide gameover" role="dialog" aria-label="Game over">
-            <h2 className="go-title">{iWon && !spectator ? 'You IPO! 🦄' : `${winner.name} IPOs`}</h2>
+            <h2 className="go-title">{iWon && !spectator ? (viral?.startup ? `${viral.startup} IPOs! 🦄` : 'You IPO! 🦄') : `${winner.name} IPOs`}</h2>
             <p className="go-sub">
               {iWon && !spectator ? `${money(valuation(G, pov))} valuation in ${minutes} minute${minutes === 1 ? '' : 's'}.` : winnerPersona ? `"${winnerPersona.lines.win[0]}"` : `They reached ${money(valuation(G, G.winner!))} first.`}
             </p>
@@ -330,6 +385,25 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
                   ))}
                 </ol>
               </section>
+            )}
+            {viral?.vs && (
+              <p className={`go-vs ${viral.vs.iWin ? 'win' : ''}`}>
+                <b>{viral.vs.iWin ? `You beat ${viral.vs.by}’s run! 🏆` : viral.vs.tie ? `Dead heat with ${viral.vs.by}.` : `${viral.vs.by}’s run still stands.`}</b> {viral.vs.line}
+              </p>
+            )}
+            {viral && viral.fresh.length > 0 && (
+              <p className="go-trophy">
+                🏆 New trophy{viral.fresh.length > 1 ? 's' : ''}: first win over {listNames(viral.fresh.map((id) => PERSONAS.find((x) => x.id === id)?.name || id))}. {viral.trophies}/8 founders beaten
+                {viral.trophies === 8 ? '. You beat them all!' : '.'}
+              </p>
+            )}
+            {viral?.dailyText && (
+              <div className="go-daily">
+                <pre>{viral.dailyText}</pre>
+                <button className="btn small" onClick={() => copyText(`${viral.dailyText}\n${viral.link || SITE_URL}`, 'daily')}>
+                  {linkCopied === 'daily' ? 'Copied' : 'Copy result'}
+                </button>
+              </div>
             )}
             <canvas ref={ref} className="share-canvas" aria-label="Share card" />
             <table className="go-stats">
@@ -373,6 +447,11 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
               {img && canCopy && (
                 <button className="btn big" onClick={copyImage}>
                   {copied === 'ok' ? 'Copied' : copied === 'fail' ? 'Copy not allowed' : 'Copy image'}
+                </button>
+              )}
+              {viral?.link && (
+                <button className="btn big" onClick={() => copyText(viral.link!, 'link')}>
+                  {linkCopied === 'link' ? 'Link copied' : viral.vs ? 'Challenge back' : 'Challenge a friend'}
                 </button>
               )}
               <button className="btn big" onClick={onExit}>
