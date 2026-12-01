@@ -206,11 +206,12 @@ export function pivotLegal(G: G, pid: string, a: number, b: number): boolean {
   if (!mine.includes(a) || !mine.includes(b)) return false;
   const nd = G.board.hexes.map((h) => (h.id === a ? hb.demand : h.id === b ? ha.demand : h.demand));
   const hot = (n: number | null) => n === 6 || n === 8;
-  for (const h of G.board.hexes) {
-    if (!hot(nd[h.id])) continue;
-    for (const v of h.vertices) {
+  // Only the two swapped tiles can create a new 6/8 pair, so only they are checked.
+  for (const id of [a, b]) {
+    if (!hot(nd[id])) continue;
+    for (const v of G.board.hexes[id].vertices) {
       for (const h2 of G.board.vertices[v].hexes) {
-        if (h2 !== h.id && hot(nd[h2])) return false;
+        if (h2 !== id && hot(nd[h2])) return false;
       }
     }
   }

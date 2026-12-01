@@ -25,7 +25,8 @@ import { sfx, isMuted, setMuted } from './sound';
 import { LineKey, PERSONA_BY_ID, pickLine } from '../bots/founders';
 import { RulesModal } from './Rules';
 import { GameOver } from './GameOver';
-import { HUMAN_OFFER_WINDOW_MS, botStep, newMemory, setOfferHold } from '../bots/bot';
+import { HUMAN_OFFER_WINDOW_MS, setOfferHold } from '../bots/bot';
+import { setBotsPaused } from '../bots/runner';
 
 export interface ExtraProps {
   onExit: () => void;
@@ -34,6 +35,8 @@ export interface ExtraProps {
   turnSeconds?: number;
   solo?: boolean;
   onGameOver?: () => void;
+  /** Online rooms: open a rematch with the same seats (host), or follow the host into it (everyone else). */
+  rematch?: { host: boolean; start: () => Promise<void>; find: () => Promise<string | null>; join: (id: string) => void };
 }
 
 type Mode = null | 'feature' | 'funding' | 'unicorn' | 'pivot';
@@ -199,6 +202,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
       return !spectator && G.stage.startsWith('setup');
     }
   });
+  useEffect(() => {
+    setBotsPaused(!!intro && !ctx.gameover);
+    return () => setBotsPaused(false);
+  }, [intro]);
   const closeIntro = () => {
     setIntro(false);
     try {
@@ -282,6 +289,12 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     }
   }, [ctx.currentPlayer]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const rolledAt = useRef(0);
+  useEffect(() => {
+    if (G.dice) rolledAt.current = Date.now();
+  }, [G.dice]);
+  // Online presence: a human seat whose browser has disconnected (bots play from the server)
+  const offline = (pid: string) => !!props.online && !G.players[pid]?.isBot && props.matchData?.find((m) => String(m.id) === pid)?.isConnected === false;
   // ---------- optional auto-roll at the start of your quarter (off by default, ⋯ menu) ----------
   const autoRoll = getAutoRoll();
   const autoRolled = useRef('');
@@ -365,7 +378,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           setRolling(true);
           setTimeout(() => setRolling(false), 650);
           if (e.data.total === 7) {
-            setTimeout(() => setBanner({ text: '7: Burn Rate and the Hack', key: e.seq, kind: 'hack' }), 500);
+            setTimeout(() => setBanner({ text: '7 rolled', sub: handSize(my?.hand || emptyHand()) > 7 && !spectator ? `You hold more than 7 cards: burn half · the Hack moves` : 'Over 7 cards burn half · the Hack moves', key: e.seq, kind: 'hack' }), 500);
             if (e.pid) line(e.pid, 'roll7');
           } else if (e.pid === me && !spectator) {
             const seq = e.seq;
@@ -402,8 +415,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           break;
         case 'steal':
           sfx.steal();
-          if (!spectator && e.data.victim === me) setToast({ text: `−1 ${RESOURCE_LABEL[e.data.res as Resource]} to ${p?.name}`, key: e.seq, kind: 'bad' });
-          else if (!spectator && e.pid === me) setToast({ text: `You stole 1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq });
+          if (!spectator && e.data.victim === me) setToast({ text: `${p?.name} hacked you: −1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq, kind: 'bad' });
+          else if (!spectator && e.pid === me) setToast({ text: `You hacked ${G.players[e.data.victim]?.name}: +1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq });
           line(e.data.victim, 'hacked');
           break;
         case 'trade':
@@ -416,10 +429,19 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         case 'rd':
           sfx.rd();
           if (e.pid && e.data?.bought && e.pid !== me && e.seq % 2 === 0) line(e.pid, 'rd');
+          if (e.pid === me && e.data?.bought && !spectator) {
+            const c = G.players[me]?.rd[G.players[me].rd.length - 1];
+            if (c && c.type !== ('hidden' as any)) setToast({ text: `You drew ${RD_LABEL[c.type]}: ${RD_TEXT[c.type]}${c.type === 'patent' ? '' : ' Playable from next quarter.'}`, key: e.seq });
+          }
           break;
         case 'bonus':
           sfx.unicorn();
-          setBanner({ text: `${p?.name} ${e.data.bonus === 'pmf' ? 'hits PMF' : 'takes Board Control'} (+$200M)`, key: e.seq, kind: 'bonus' });
+          setBanner({
+            text: `${p?.name} ${e.data.bonus === 'pmf' ? 'hits PMF' : 'takes Board Control'} (+$200M)`,
+            sub: e.data.bonus === 'pmf' ? 'Longest Feature chain (5+). A longer chain takes it.' : 'Most Hackers played (3+). Play more to take it.',
+            key: e.seq,
+            kind: 'bonus',
+          });
           if (e.pid && e.data.bonus === 'pmf') line(e.pid, 'pmf');
           if (e.data?.prev && e.data.prev !== e.pid) line(e.data.prev, 'raceLost');
           break;
@@ -485,30 +507,24 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     return () => clearTimeout(t);
   }, [banner]);
 
-  // Turn timer (online)
+  // Turn clock (online rooms): one deadline stamped by the server, visible to everyone.
+  // When it runs out, every connected client asks the server to time the idle player out, so a closed tab never
+  // freezes the table. The server checks the clock, so early or duplicate calls are simply refused.
   const [now, setNow] = useState(Date.now());
-  const turnStart = useRef(Date.now());
+  const deadline = G.options.turnSeconds && G.stage !== 'lobby' && !G.winner ? G.deadline || null : null;
   useEffect(() => {
-    turnStart.current = Date.now();
-  }, [ctx.turn]);
-  useEffect(() => {
-    if (!props.turnSeconds) return;
+    if (!deadline) return;
     const iv = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(iv);
-  }, [props.turnSeconds]);
-  const timeLeft = props.turnSeconds ? Math.max(0, props.turnSeconds - Math.floor((now - turnStart.current) / 1000)) : null;
-  const autoMem = useRef(newMemory());
-  const autoLast = useRef(0);
+  }, [deadline]);
+  const timeLeft = deadline ? Math.max(0, Math.ceil((deadline - now) / 1000)) : null;
+  const timeoutAsked = useRef(0);
   useEffect(() => {
-    const mustDiscard = !spectator && G.stage === 'discard' && !!G.discardPending[me];
-    if (timeLeft !== 0 || !(isMyTurn || mustDiscard)) return;
-    if (Date.now() - autoLast.current < 1200) return;
-    autoLast.current = Date.now();
-    // Out of time: autopilot finishes the turn (or the discard) for you
-    const a = botStep(G, ctx, me, autoMem.current);
-    if (a && a.move !== 'offerTrade') (moves as any)[a.move](...a.args);
-    else if (G.stage === 'main') moves.endTurn();
-  }, [timeLeft, now, G, isMyTurn, spectator]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!deadline || spectator || now < deadline + 1500) return;
+    if (Date.now() - timeoutAsked.current < 3000) return;
+    timeoutAsked.current = Date.now();
+    (moves as any).timeout?.();
+  }, [now, deadline, spectator]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- term sheets from bots: never stall the table ----------
   // Sheets you can't pay for are turned down for you, and you see at most one sheet per bot per quarter.
@@ -623,7 +639,9 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     }
     switch (G.stage) {
       case 'setupFunding':
-        return G.setupIndex < G.order.length ? 'Seed Round: place your first Funding on a glowing spot' : 'Place your second Funding. You collect what touches it.';
+        return G.setupIndex < G.order.length
+          ? 'Seed Round (1 of 2): place a Funding on a glowing spot. More dots on a number = rolled more often.'
+          : 'Seed Round (2 of 2): place your second Funding. It pays 1 card from each tile it touches.';
       case 'setupFeature':
         return 'Now place a Feature next to it';
       case 'preroll':
@@ -663,6 +681,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     else setRdPick(t);
   };
 
+  const [rdSheet, setRdSheet] = useState(false);
   const myRdGroups = useMemo(() => {
     const m: Record<string, { n: number; ready: number }> = {};
     for (const c of my?.rd || []) {
@@ -705,6 +724,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     setMode(mode === m ? null : m);
   };
   const endQuarter = () => {
+    // A double-click or double-tap on Roll lands here: give the roll a moment before End can fire
+    if (Date.now() - rolledAt.current < 900) return;
     sfx.click();
     setTradeOpen(false);
     setMode(null);
@@ -736,8 +757,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     if ((go || k === 'r') && canRoll) {
       e.preventDefault();
       sfx.click();
+      rolledAt.current = Date.now();
       moves.roll();
     } else if (G.stage !== 'main' || G.freeFeatures > 0) return;
+    else if (go && Date.now() - rolledAt.current < 1500) return; // a double-tap on Space shouldn't skip your quarter
     else if ((go && !mode && !tradeOpen) || k === 'e') {
       e.preventDefault();
       endQuarter();
@@ -746,6 +769,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     else if (k === '2' && can.funding) toggleMode('funding');
     else if (k === '3' && can.unicorn) toggleMode('unicorn');
     else if (k === '4' && can.rd) (sfx.click(), moves.buyRD());
+    else if (k === 'd' && my.rd.length) setRdSheet(true);
   };
   useEffect(() => {
     // Window level, capture phase: shortcuts work wherever focus is, except while typing in a text field.
@@ -754,11 +778,9 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || typing(t)) return;
-      // Space/Enter on a focused button would click it too: let our shortcut win (modals keep normal buttons)
-      if ((e.key === ' ' || e.key === 'Enter') && t?.tagName === 'BUTTON' && !t.closest('.modal')) {
-        e.preventDefault();
-        t.blur();
-      }
+      // Space/Enter on a focused control belongs to that control (keyboard players press buttons this way).
+      // Mouse clicks blur buttons right away (below), so a focused button here was reached with Tab.
+      if ((e.key === ' ' || e.key === 'Enter') && t && t !== document.body && t.closest?.('button, a, summary, label, [role="tab"], [tabindex]:not(canvas)')) return;
       keyRef.current?.(e);
     };
     // A mouse click shouldn't leave focus parked on a HUD button (it would swallow the next Space)
@@ -782,7 +804,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   };
   const speedBtn = props.solo && (
     <button className="btn ghost" title="Bot speed" onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(getSpeed() as any) + 1) % SPEEDS.length])}>
-      Bots {getSpeed()}x
+      Bot speed {getSpeed()}x
     </button>
   );
   const autoRollBtn = (
@@ -791,7 +813,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     </button>
   );
   const inSetup = G.stage.startsWith('setup');
-  const dice = G.dice ?? lastDice.current;
+  // On your own quarter before the roll, show blank dice (not the last founder's 7 while you play a Hacker)
+  const dice = G.dice ?? (isMyTurn && G.stage === 'preroll' ? null : lastDice.current);
 
   // ---------- trade status of my own term sheet ----------
   const offerStatus = (o: Offer) => {
@@ -843,10 +866,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                 <div className="offer-head">
                   <Avatar G={G} pid={o.from} size={26} /> {G.players[o.from].name} sends a term sheet
                 </div>
-                {G.players[o.from].isBot && <div className="offer-clock" title="Paused while you're on it" style={{ animationDuration: `${HUMAN_OFFER_WINDOW_MS}ms` }} />}
+                {G.players[o.from].isBot && <div className="offer-clock" title="Paused while you're on it" style={{ animationDuration: `${HUMAN_OFFER_WINDOW_MS}ms`, ['--clock' as any]: `${HUMAN_OFFER_WINDOW_MS}ms` }} />}
                 <div className="offer-body">
-                  <span>You get</span> <CostRow cost={o.give} />
                   <span>You give</span> <CostRow cost={o.want} />
+                  <span>You get</span> <CostRow cost={o.give} />
                 </div>
                 <div className="offer-actions">
                   <button className="btn primary" disabled={!canPay} onClick={() => (sfx.click(), moves.respondOffer(o.id, true))}>
@@ -912,8 +935,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
               <Avatar G={G} pid={o.from} size={26} /> {G.players[o.from].name} counters
             </div>
             <div className="offer-body">
-              <span>You get</span> <CostRow cost={o.give} />
               <span>You give</span> <CostRow cost={o.want} />
+              <span>You get</span> <CostRow cost={o.give} />
             </div>
             <div className="offer-actions">
               <button className="btn primary" disabled={!canAfford(my.hand, o.want)} onClick={() => moves.acceptOffer(o.id)}>
@@ -966,16 +989,20 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
 
   return (
     <div className={`game ${isMyTurn ? 'my-turn' : ''} ${phone ? 'phone' : ''}`} style={{ ['--dock-h' as any]: `${dockH}px` }}>
+      {props.online && props.isConnected === false && <div className="net-banner" role="status">Reconnecting to the room…</div>}
+      <div className="rotate-hint">
+        Turn your phone upright to play 📱
+      </div>
       <div className="board-wrap">
         <Board3D G={G} pick={pick} fx={G.fx} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={phone || isTouch} />
       </div>
-      <button className="recenter" style={{ bottom: dockH + 4, right: phone ? 10 : inset.right + 4 }} onClick={() => setRecenterKey((k) => k + 1)} title="Recenter the board" aria-label="Recenter the board">
+      {!(phone && logOpen) && <button className="recenter" style={{ bottom: dockH + 4, right: phone ? 10 : inset.right + 4 }} onClick={() => setRecenterKey((k) => k + 1)} title="Recenter the board" aria-label="Recenter the board">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
           <circle cx="12" cy="12" r="6" />
           <circle cx="12" cy="12" r="1.6" fill="currentColor" />
           <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
         </svg>
-      </button>
+      </button>}
 
       <header className="topbar" ref={topRef}>
         <button className="logo" onClick={() => (spectator || ctx.gameover ? onExit() : setLeaveOpen(true))} title="Leave game">
@@ -988,7 +1015,11 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
             {isMyTurn ? (inSetup ? 'Your pick' : 'Your quarter') : `${cur.name}${phone ? '' : `'s ${inSetup ? 'pick' : 'quarter'}`}`}
           </div>
         )}
-        {timeLeft != null && (isMyTurn || (!spectator && G.stage === 'discard' && G.discardPending[me] > 0)) && <div className={`timer ${timeLeft <= 10 ? 'low' : ''}`}>{timeLeft}s</div>}
+        {timeLeft != null && (
+          <div className={`timer ${timeLeft <= 10 ? 'low' : ''} ${isMyTurn || (!spectator && G.discardPending[me] > 0) ? '' : 'other'}`} title="Quarter clock: when it runs out, the quarter is played out automatically">
+            {timeLeft}s
+          </div>
+        )}
         <div className="top-actions">
           {phone ? (
             <>
@@ -1043,11 +1074,12 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         {(phone ? chipOrder : order).map((pid) => {
           const p = G.players[pid];
           const col = PLAYER_COLORS[p.color];
-          const val = pid === me ? valuation(G, pid) : publicValuation(G, pid);
+          // At game over hidden Patents are revealed, so every card shows the true valuation
+          const val = pid === me || ctx.gameover ? valuation(G, pid) : publicValuation(G, pid);
           const cards = p.handCount ?? handSize(p.hand);
           const stats = (
             <div className="pstats">
-              <span title={`${cards} cards in hand`}>
+              <span title={cards > 7 ? `${cards} cards in hand: a 7 would burn ${Math.floor(cards / 2)} (Burn Rate)` : `${cards} cards in hand`} className={cards > 7 ? 'burn-risk' : ''}>
                 <StatIcon k="cards" /> {cards}
               </span>
               <span title={`${p.rdCount} R&D cards`}>
@@ -1064,12 +1096,12 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           const badges = (
             <span className="badges">
               {G.pmf.holder === pid && (
-                <span className="badge" title="PMF: longest Feature chain (+$200M)">
+                <span className="badge" title="PMF: longest Feature chain, 5+ (classic: longest road, +$200M)">
                   PMF
                 </span>
               )}
               {G.boardControl.holder === pid && (
-                <span className="badge" title="Board Control: most Hackers played (+$200M)">
+                <span className="badge" title="Board Control: most Hackers played, 3+ (classic: largest army, +$200M)">
                   BC
                 </span>
               )}
@@ -1079,7 +1111,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
             <div
               key={pid}
               data-pid={pid}
-              className={`player ${ctx.currentPlayer === pid ? 'active' : ''} ${pid === me ? 'me' : ''} ${chipOpen === pid ? 'open' : ''}`}
+              className={`player ${ctx.currentPlayer === pid ? 'active' : ''} ${pid === me ? 'me' : ''} ${chipOpen === pid ? 'open' : ''} ${offline(pid) ? 'offline' : ''}`}
+              title={offline(pid) ? `${p.name} is offline. The quarter clock keeps the game moving.` : undefined}
               style={{ ['--pc' as any]: col.hex, ['--pt' as any]: col.text }}
               onClick={phone ? () => setChipOpen(chipOpen === pid ? null : pid) : undefined}
             >
@@ -1091,7 +1124,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                 </div>
                 {!phone && stats}
               </div>
-              <div className="pval" title={`Valuation: ${val} of ${G.options.target} points to IPO`}>
+              <div className="pval" title={valuationBreakdown(G, pid, pid === me && !spectator)}>
                 {money(val)}
                 <span className="pvp">
                   {val}/{G.options.target}
@@ -1173,16 +1206,20 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           </div>
           {Object.keys(myRdGroups).length > 0 && (
             <div className="rds">
-              {Object.entries(myRdGroups).map(([t, g]) => {
-                const playable = rdPlayable(t as RDType);
+              {(() => {
+                // One tile for all your R&D cards (never clipped, however many kinds you hold); it opens the card sheet
+                const n = my.rd.length;
+                const anyPlayable = Object.keys(myRdGroups).some((t) => rdPlayable(t as RDType));
+                const kinds = Object.keys(myRdGroups);
+                const single = kinds.length === 1 ? (kinds[0] as RDType) : null;
                 return (
-                  <button key={t} className={`rdcard ${playable ? 'ready' : ''}`} disabled={!playable} onClick={() => playRD(t as RDType)} title={RD_TEXT[t as RDType]}>
-                    <span className="rd-n">{g.n > 1 ? `×${g.n}` : ''}</span>
-                    <span className="rd-t">{RD_LABEL[t as RDType]}</span>
-                    <span className="rd-s">{t === 'patent' ? '+$100M' : playable ? 'Play' : g.ready && !rdUsable(t as RDType) ? 'No legal move' : g.ready ? (G.rdPlayedThisTurn ? 'Next turn' : 'Your turn') : 'Next turn'}</span>
+                  <button className={`rdcard ${anyPlayable ? 'ready' : ''}`} onClick={() => (sfx.click(), setRdSheet(true))} title="Your R&D cards (D)" aria-label={`R&D cards: ${n}${anyPlayable ? ', one is ready to play' : ''}`}>
+                    <span className="rd-n">{n > 1 ? `×${n}` : ''}</span>
+                    <span className="rd-t">{single ? RD_LABEL[single] : 'R&D'}</span>
+                    <span className="rd-s">{anyPlayable ? 'Play' : single === 'patent' ? '+$100M' : 'View'}</span>
                   </button>
                 );
-              })}
+              })()}
             </div>
           )}
         </div>
@@ -1271,7 +1308,55 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         />
       )}
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
-      {intro && (
+      {rdSheet && (
+        <Modal title="Your R&D cards" onClose={() => setRdSheet(false)}>
+          <ul className="rd-sheet">
+            {Object.entries(myRdGroups).map(([t, g]) => {
+              const type = t as RDType;
+              const playable = rdPlayable(type);
+              const status =
+                type === 'patent'
+                  ? 'Counts +$100M for you. Rivals see it when the game ends.'
+                  : playable
+                    ? null
+                    : g.ready === 0
+                      ? 'Playable next quarter (not the quarter you buy it).'
+                      : G.rdPlayedThisTurn
+                        ? 'One R&D card per quarter: play it next quarter.'
+                        : !isMyTurn
+                          ? 'Play it on your own quarter.'
+                          : !rdUsable(type)
+                            ? 'No legal move for it right now.'
+                            : 'Roll first, or play a Hacker before rolling.';
+              return (
+                <li key={t} className={playable ? 'ready' : ''}>
+                  <div>
+                    <b>
+                      {RD_LABEL[type]}
+                      {g.n > 1 ? ` ×${g.n}` : ''}
+                    </b>
+                    {classicRD[type] && classicHints() && <span className="muted"> (classic: {classicRD[type]})</span>}
+                    <p>{RD_TEXT[type]}</p>
+                    {status && <p className="muted small">{status}</p>}
+                  </div>
+                  {playable && (
+                    <button
+                      className="btn primary"
+                      onClick={() => {
+                        setRdSheet(false);
+                        playRD(type);
+                      }}
+                    >
+                      Play
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Modal>
+      )}
+      {intro && !ctx.gameover && (
         <Modal title="Welcome, founder" onClose={closeIntro}>
           <ul className="intro">
             <li>
@@ -1281,7 +1366,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
               <b>Start:</b> place 2 Fundings and 2 Features. Pick spots touching high-odds numbers (more dots) and different colors.
             </li>
             <li>
-              <b>Each turn:</b> roll, collect Revenue from tiles with that number, then trade and build.
+              <b>Each quarter:</b> roll, collect Revenue from tiles with that number, then trade and build.
             </li>
             <li>
               <b>Watch out:</b> a 7 sends the Hack, which blocks a tile and steals a card.
@@ -1311,6 +1396,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         </Modal>
       )}
       {ctx.gameover && <GameOver G={G} me={me} minutes={elapsedMin} onExit={onExit} spectator={spectator} />}
+      {ctx.gameover && props.rematch && !spectator && <RematchBar r={props.rematch} />}
     </div>
   );
 }
@@ -1353,9 +1439,30 @@ export function Modal({ title, children, onClose, wide }: { title: string; child
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // Move focus into the dialog, keep Tab inside it, and hand focus back to whatever opened it
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const el = box.current;
+    (el?.querySelector<HTMLElement>('button:not([disabled]), [href], input, select') || el)?.focus({ preventScroll: true });
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !el) return;
+      const f = Array.from(el.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, select, [tabindex]:not([tabindex="-1"])'));
+      if (!f.length) return;
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
+      else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
+    };
+    el?.addEventListener('keydown', trap);
+    return () => {
+      el?.removeEventListener('keydown', trap);
+      if (opener && document.contains(opener) && opener !== document.body) opener.focus({ preventScroll: true });
+    };
+  }, []);
   return (
     <div className="modal-bg" onClick={onClose}>
-      <div className={`modal ${wide ? 'wide' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
+      <div ref={box} tabIndex={-1} className={`modal ${wide ? 'wide' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
           {onClose && (
@@ -1409,12 +1516,60 @@ function DiscardSheet({ hand, need, sel, setSel, onDone }: { hand: Hand; need: n
   );
 }
 
+function RematchBar({ r }: { r: NonNullable<ExtraProps['rematch']> }) {
+  const [next, setNext] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const look = () => r.find().then((id) => live && id && setNext(id)).catch(() => {});
+    look();
+    const iv = setInterval(look, 3000);
+    return () => {
+      live = false;
+      clearInterval(iv);
+    };
+  }, [r]);
+  return (
+    <div className="rematch-bar" role="status">
+      {next ? (
+        <button className="btn primary big" onClick={() => r.join(next)}>
+          Join the rematch
+        </button>
+      ) : r.host ? (
+        <button className="btn primary big" disabled={busy} onClick={() => (setBusy(true), r.start().catch(() => setBusy(false)))}>
+          {busy ? 'Opening…' : 'Rematch with this table'}
+        </button>
+      ) : (
+        <span>Waiting for the host to start a rematch…</span>
+      )}
+    </div>
+  );
+}
+
+/** "Valuation $700M (7 of 10): 3 Fundings, 1 Unicorn, PMF, 1 hidden Patent" */
+function valuationBreakdown(G: G, pid: string, self: boolean): string {
+  let f = 0;
+  let u = 0;
+  for (const b of Object.values(G.buildings)) if (b.owner === pid) b.kind === 'unicorn' ? u++ : f++;
+  const parts: string[] = [];
+  if (f) parts.push(`${f} Funding${f === 1 ? '' : 's'}`);
+  if (u) parts.push(`${u} Unicorn${u === 1 ? '' : 's'} (2 each)`);
+  if (G.pmf.holder === pid) parts.push('PMF (2)');
+  if (G.boardControl.holder === pid) parts.push('Board Control (2)');
+  const patents = self ? G.players[pid].rd.filter((c) => c.type === 'patent').length : 0;
+  if (patents) parts.push(`${patents} hidden Patent${patents === 1 ? '' : 's'}`);
+  const v = self ? valuation(G, pid) : publicValuation(G, pid);
+  return `Valuation ${money(v)} (${v} of ${G.options.target} points to IPO)${parts.length ? `: ${parts.join(', ')}` : ''}`;
+}
+
+const classicRD: Partial<Record<RDType, string>> = { hacker: 'knight', patent: 'victory point', grant: 'year of plenty', hackathon: 'road building', takeover: 'monopoly' };
+
 function ResourcePicker({ type, bank, onPick, onClose }: { type: RDType; bank: Hand; onPick: (r: Resource[]) => void; onClose: () => void }) {
   const [sel, setSel] = useState<Resource[]>([]);
   const n = type === 'grant' ? 2 : 1;
   return (
     <Modal title={RD_LABEL[type]} onClose={onClose}>
-      <p>{type === 'grant' ? 'Pick 2 resources from the bank (the same one twice is fine).' : 'Name a resource. Every rival hands you all of it.'}</p>
+      <p>{type === 'grant' ? 'Pick 2 resources from the Open Market (the same one twice is fine).' : 'Name a resource. Every rival hands you all of it.'}</p>
       <div className="res-grid">
         {RESOURCES.map((r) => (
           <button
@@ -1443,6 +1598,9 @@ function ResourcePicker({ type, bank, onPick, onClose }: { type: RDType; bank: H
  * "You give". Open Market tab: pick what to give, then what to get. A counter mirrors the rival's sheet and has
  * no Open Market tab; if the sheet expires while you edit, the panel says so instead of vanishing.
  */
+// The trade panel reopens on the tab you used last (Open Market players do several trades in a row)
+let lastTradeTab: 'b2b' | 'bank' = 'b2b';
+
 function TradePanel({
   G,
   me,
@@ -1468,7 +1626,11 @@ function TradePanel({
   const g = counter ? cGive : give;
   const setG = counter ? setCGive : setGive;
   const [want, setWant] = useState<Hand>(() => (counter ? { ...counter.give } : emptyHand()));
-  const [tab, setTab] = useState<'b2b' | 'bank'>('b2b');
+  const [tab, setTabState] = useState<'b2b' | 'bank'>(() => (counter ? 'b2b' : lastTradeTab));
+  const setTab = (t: 'b2b' | 'bank') => {
+    lastTradeTab = t;
+    setTabState(t);
+  };
   const valid = handSize(g) > 0 && handSize(want) > 0 && RESOURCES.every((r) => !(g[r] > 0 && want[r] > 0)) && canAfford(hand, g);
   const short = counter ? RESOURCES.filter((r) => counter.want[r] > hand[r]) : [];
   return (
@@ -1536,7 +1698,7 @@ function TradePanel({
               onClose();
             }}
           >
-            {counter ? 'Send counter' : 'Send term sheet'}
+            {handSize(g) < 1 ? 'Pick what you give' : handSize(want) < 1 ? 'Pick what you want' : counter ? 'Send counter' : 'Send term sheet'}
           </button>
         </>
       ) : (
@@ -1546,12 +1708,14 @@ function TradePanel({
   );
 }
 
-function BankTrade({ G, me, moves, onDone }: { G: G; me: string; moves: any; onDone: () => void }) {
+function BankTrade({ G, me, moves }: { G: G; me: string; moves: any; onDone?: () => void }) {
   const hand = G.players[me].hand;
-  const [give, setGive] = useState<Resource | null>(null);
+  const [pick, setGive] = useState<Resource | null>(null);
+  // The panel stays open so you can make several trades; the pick clears once you can't pay that rate any more
+  const give = pick && hand[pick] >= bankRate(G, me, pick) ? pick : null;
   return (
     <div>
-      <p className="muted tp-hint">Give, then get 1. Accelerators (2:1 and 3:1 harbours on the coast) give better rates.</p>
+      <p className="muted tp-hint">Give, then get 1. Accelerators (the 2:1 and 3:1 ports on the coast) give better rates once you build next to them.</p>
       <h3>Give</h3>
       <div className="res-grid">
         {RESOURCES.map((r) => {
@@ -1572,15 +1736,15 @@ function BankTrade({ G, me, moves, onDone }: { G: G; me: string; moves: any; onD
             className="res-pick"
             style={{ ['--c' as any]: SECTOR_COLOR[r] }}
             disabled={!give || give === r || G.bank[r] < 1}
-            title={RESOURCE_LABEL[r]}
+            title={`${RESOURCE_LABEL[r]}: ${G.bank[r]} left in the Open Market`}
             onClick={() => {
+              sfx.click();
               moves.bankTrade(give, r);
-              setGive(null);
-              onDone();
             }}
           >
             <span><ResIcon r={r} /></span>
             {RESOURCE_LABEL[r]}
+            <small className="bank-left">{G.bank[r]} left</small>
           </button>
         ))}
       </div>

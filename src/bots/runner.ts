@@ -16,11 +16,18 @@ export interface RunnerOptions {
   numPlayers: number;
   seats: BotSeat[];
   speed?: () => number; // multiplier, 1 = normal
+  watchClock?: boolean; // online: time out idle humans when the shared turn clock runs out
+}
+
+// Solo: bots hold still while the welcome card is open, so you see the Seed Round from the first pick.
+let paused = false;
+export function setBotsPaused(p: boolean) {
+  paused = p;
 }
 
 export function startBots(opts: RunnerOptions) {
   const stops: (() => void)[] = [];
-  for (const seat of opts.seats) {
+  opts.seats.forEach((seat, seatIndex) => {
     const client = Client({
       game: opts.game,
       multiplayer: opts.multiplayer,
@@ -47,6 +54,10 @@ export function startBots(opts: RunnerOptions) {
     const act = () => {
       timer = null;
       if (stopped) return;
+      if (paused) {
+        schedule(500);
+        return;
+      }
       const st = client.getState();
       if (!st || !st.G || st.ctx.gameover) return;
       const g = st.G as G;
@@ -113,13 +124,27 @@ export function startBots(opts: RunnerOptions) {
       if (st.ctx.currentPlayer === pid || (g.stage === 'discard' && g.discardPending[pid])) schedule(200);
     }, 3000);
 
+    // One bot per room watches the shared turn clock, so an idle or absent human can't freeze the table
+    let clockAsked = 0;
+    const clock =
+      opts.watchClock && seatIndex === 0
+        ? setInterval(() => {
+            const st = client.getState();
+            const g = st?.G as G | undefined;
+            if (!st || !g || st.ctx.gameover || !g.deadline || Date.now() < g.deadline + 2500 || Date.now() - clockAsked < 3000) return;
+            clockAsked = Date.now();
+            (client.moves as any).timeout?.();
+          }, 1000)
+        : null;
+
     stops.push(() => {
       stopped = true;
       if (timer) clearTimeout(timer);
       clearInterval(iv);
+      if (clock) clearInterval(clock);
       unsub();
       client.stop();
     });
-  }
+  });
   return () => stops.forEach((s) => s());
 }

@@ -373,7 +373,7 @@ export const PERSONAS: Persona[] = [
       hacked: ['Hey! That ruins the alignment.', 'Okay. Undo is coming.', 'That card did not match my palette anyway.'],
       tradeYes: ['Yay, collaboration!', 'Deal! Shared with edit access.', 'Love this partnership.'],
       tradeNo: ['Not today, but I appreciate you.', 'Gently declining. With gratitude.', 'That offer needs a redesign.'],
-      declined: ['No? That is okay. I have heard no before.', 'One more no. Adding it to the deck.', 'Persistence is my favourite design element.'],
+      declined: ['No? That is okay. I have heard no before.', 'One more no. Adding it to the deck.', 'Persistence is my favorite design element.'],
       raceLost: ['Congrats! Genuinely. Mostly.', 'Rejection is my origin story.', 'The community will rally.'],
       win: ['IPO! Everyone gets a sticker.', 'This one is for the community.', 'Designed to win.'],
       lose: ['Good game! Same time next week?', 'Persistence pays. Next time.', 'Community over competition.'],

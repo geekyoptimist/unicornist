@@ -1,6 +1,7 @@
 import { ActivePlayers, INVALID_MOVE } from 'boardgame.io/core';
 import type { Ctx, Game } from 'boardgame.io';
 import { generateBoard, shuffle } from './board';
+import { botStep, newMemory } from '../bots/bot';
 import {
   bankRate,
   canAfford,
@@ -53,7 +54,7 @@ export interface SetupData {
   options?: Partial<GameOptions>;
 }
 
-const DEFAULT_OPTIONS: GameOptions = { balancedDice: false, friendlyHack: true, target: 10 };
+const DEFAULT_OPTIONS: GameOptions = { balancedDice: false, friendlyHack: false, target: 10 };
 
 const RD_DECK: RDType[] = [
   ...Array(13).fill('hacker'),
@@ -80,7 +81,13 @@ type MoveCtx = {
 function log(G: G, pid: string | null, text: string, kind: LogEntry['kind'] = 'info') {
   G.logN += 1;
   G.log.push({ n: G.logN, pid, text, kind });
-  if (G.log.length > 120) G.log.splice(0, G.log.length - 120);
+  // Chat can't push game history out: keep the last 120 game entries and the last 30 chat lines.
+  if (G.log.length > 120) {
+    const chats = G.log.filter((e) => e.kind === 'chat');
+    const game = G.log.filter((e) => e.kind !== 'chat');
+    const keep = new Set([...game.slice(-120), ...chats.slice(-30)]);
+    G.log = G.log.filter((e) => keep.has(e));
+  }
 }
 
 function fx(G: G, e: Omit<FxEvent, 'seq'>) {
@@ -198,7 +205,7 @@ function produce(G: G, roll: number, notes: [string, LogEntry['kind']][]): strin
     if (total === 0) continue;
     const owners = Object.keys(demand[r]);
     if (total > G.bank[r] && owners.length > 1) {
-      notes.push([`The bank is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`, 'info']);
+      notes.push([`The Open Market is out of ${RESOURCE_LABEL[r]}, so nobody gets any.`, 'info']);
       continue;
     }
     for (const pid of owners) {
@@ -222,9 +229,26 @@ function produce(G: G, roll: number, notes: [string, LogEntry['kind']][]): strin
   return pids.length ? pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join(' · ') : 'nobody collects';
 }
 
+// ---------- online turn clock ----------
+// Rooms with friends share one clock, stamped by the server. When it runs out, anyone's client (or a server bot)
+// may call `timeout`, which rolls, discards or places for the idle player and ends their quarter.
+const AFK_SECONDS = 20;
+function armClock(G: G, pid: string | null) {
+  const t = G.options.turnSeconds;
+  if (!t) return;
+  const missed = pid ? G.players[pid]?.missed || 0 : 0;
+  G.deadline = Date.now() + (missed >= 2 ? Math.min(t, AFK_SECONDS) : t) * 1000;
+}
+/** Make sure at least `secs` are left (a 7 mid-quarter shouldn't leave the discarders 2 seconds). */
+function extendClock(G: G, secs: number) {
+  if (!G.options.turnSeconds) return;
+  G.deadline = Math.max(G.deadline || 0, Date.now() + secs * 1000);
+}
+
 function startHackMove(G: G, returnStage: G['stage']) {
   G.hackReturnStage = returnStage;
   G.stage = 'moveHack';
+  extendClock(G, 20);
 }
 
 function enterDiscardOrHack(G: G) {
@@ -235,6 +259,7 @@ function enterDiscardOrHack(G: G) {
   }
   if (Object.keys(G.discardPending).length) {
     G.stage = 'discard';
+    extendClock(G, 30);
     fx(G, { type: 'burn', data: { ...G.discardPending } });
   } else startHackMove(G, 'main');
 }
@@ -375,6 +400,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           random,
         );
         G.startedAt = startedAt ?? null;
+        armClock(G, G.setupQueue[0]);
         events.endTurn({ next: G.setupQueue[0] });
       },
       client: false,
@@ -420,9 +446,11 @@ export const Unicornist: Game<G, any, SetupData> = {
         G.stage = 'preroll';
         G.turn = 1;
         log(G, null, 'The Seed Round is done. First Quarter begins.');
+        armClock(G, G.order[0]);
         events.endTurn({ next: G.order[0] });
       } else {
         G.stage = 'setupFunding';
+        armClock(G, G.setupQueue[G.setupIndex]);
         events.endTurn({ next: G.setupQueue[G.setupIndex] });
       }
     },
@@ -452,17 +480,21 @@ export const Unicornist: Game<G, any, SetupData> = {
       client: false,
     },
 
-    discard: ({ G, playerID }: MoveCtx, cards: Hand) => {
-      if (G.stage !== 'discard') return INVALID_MOVE;
-      const need = G.discardPending[playerID];
-      if (!need || !validHand(cards)) return INVALID_MOVE;
-      const c = normHand(cards);
-      if (handSize(c) !== need || !canAfford(G.players[playerID].hand, c)) return INVALID_MOVE;
-      pay(G.players[playerID].hand, c, G.bank);
-      st(G, playerID).burned += need;
-      delete G.discardPending[playerID];
-      log(G, playerID, `Burn Rate: ${says(G, playerID, 'burns', 'burn')} ${need} cards (${handText(c)}).`, 'hack');
-      if (!Object.keys(G.discardPending).length) startHackMove(G, 'main');
+    discard: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, playerID }: MoveCtx, cards: Hand) => {
+        if (G.stage !== 'discard') return INVALID_MOVE;
+        const need = G.discardPending[playerID];
+        if (!need || !validHand(cards)) return INVALID_MOVE;
+        const c = normHand(cards);
+        if (handSize(c) !== need || !canAfford(G.players[playerID].hand, c)) return INVALID_MOVE;
+        pay(G.players[playerID].hand, c, G.bank);
+        st(G, playerID).burned += need;
+        delete G.discardPending[playerID];
+        log(G, playerID, `Burn Rate: ${says(G, playerID, 'burns', 'burn')} ${need} cards (${handText(c)}).`, 'hack');
+        if (!Object.keys(G.discardPending).length) startHackMove(G, 'main');
+      },
     },
 
     moveHack: {
@@ -515,6 +547,8 @@ export const Unicornist: Game<G, any, SetupData> = {
       fs.longestChain = Math.max(fs.longestChain, longestChain(G, playerID));
       log(G, playerID, `${says(G, playerID, 'ships', 'ship')} a Feature.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
+      // A Hackathon's second free Feature is dropped if there's nowhere left to put it (classic rule)
+      if (G.freeFeatures > 0 && (p.piecesLeft.feature <= 0 || !legalFeatures(G, playerID).length)) G.freeFeatures = 0;
       afterChainChange(G);
       checkWin(G, playerID);
     },
@@ -544,12 +578,14 @@ export const Unicornist: Game<G, any, SetupData> = {
       p.piecesLeft.unicorn -= 1;
       p.piecesLeft.funding += 1;
       st(G, playerID).built += 1;
-      log(G, playerID, `${says(G, playerID, 'becomes', 'become')} a Unicorn (+$200M).`, 'build');
+      log(G, playerID, `${says(G, playerID, 'upgrades', 'upgrade')} to a Unicorn (+$100M).`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'unicorn', vertex: vid } });
       checkWin(G, playerID);
     },
 
-    buyRD: ({ G, ctx, playerID }: MoveCtx) => {
+    buyRD: {
+      // Reads the hidden deck, so it must run on the server only.
+      move: ({ G, ctx, playerID }: MoveCtx) => {
       if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
       const p = G.players[playerID];
       if (!G.deck.length || !canAfford(p.hand, COSTS.rd)) return INVALID_MOVE;
@@ -561,6 +597,8 @@ export const Unicornist: Game<G, any, SetupData> = {
       log(G, playerID, `${says(G, playerID, 'funds', 'fund')} an R&D project.`, 'rd');
       fx(G, { type: 'rd', pid: playerID, data: { bought: true } });
       checkWin(G, playerID);
+      },
+      client: false,
     },
 
     playRD: {
@@ -584,14 +622,17 @@ export const Unicornist: Game<G, any, SetupData> = {
           const r: Resource = args?.res;
           if (!RESOURCES.includes(r)) return INVALID_MOVE;
           let total = 0;
+          const from: string[] = [];
           for (const o of G.order) {
             if (o === playerID) continue;
-            total += G.players[o].hand[r];
+            const n = G.players[o].hand[r];
+            total += n;
+            if (n) from.push(`${nameOf(G, o)} ${n}`);
             G.players[o].hand[r] = 0;
           }
           p.hand[r] += total;
           st(G, playerID).takeover = Math.max(st(G, playerID).takeover, total);
-          log(G, playerID, `${says(G, playerID, 'launches', 'launch')} a Hostile Takeover and ${vb(G, playerID, 'takes', 'take')} ${total} ${RESOURCE_LABEL[r]}.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'launches', 'launch')} a Hostile Takeover and ${vb(G, playerID, 'takes', 'take')} ${total} ${RESOURCE_LABEL[r]}${from.length ? ` (${from.join(', ')})` : ''}.`, 'rd');
         } else if (type === 'hackathon') {
           const remaining = p.piecesLeft.feature;
           if (remaining < 1 || legalFeatures(G, playerID).length < 1) return INVALID_MOVE;
@@ -599,7 +640,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           log(G, playerID, `${says(G, playerID, 'runs', 'run')} a Hackathon: ${G.freeFeatures} free Feature${G.freeFeatures === 1 ? '' : 's'}.`, 'rd');
         } else if (type === 'demoday') {
           G.demoDay = true;
-          log(G, playerID, `${says(G, playerID, 'nails', 'nail')} Demo Day: Open Market trades are 2 for 1 this turn.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'nails', 'nail')} Demo Day: Open Market trades are 2 for 1 this quarter.`, 'rd');
         } else if (type === 'pivot') {
           const a = Number(args?.a);
           const b = Number(args?.b);
@@ -656,29 +697,37 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (G.offers.filter((o) => o.from === playerID).length >= 3) G.offers.shift();
       const id = G.nextOfferId++;
       G.offers.push({ id, from: playerID, to: 'all', give: g, want: w, responses: {} });
-      log(G, playerID, `${says(G, playerID, 'offers', 'offer')} ${handText(g)} for ${handText(w)}.`, 'trade');
     },
 
-    respondOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
-      const o = G.offers.find((x) => x.id === offerId);
-      if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
-      if (accept && !canAfford(G.players[playerID].hand, o.want)) return INVALID_MOVE;
-      o.responses[playerID] = accept ? 'accept' : 'decline';
+    respondOffer: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
+        const o = G.offers.find((x) => x.id === offerId);
+        if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
+        if (accept && !canAfford(G.players[playerID].hand, o.want)) return INVALID_MOVE;
+        o.responses[playerID] = accept ? 'accept' : 'decline';
+      },
     },
 
     /** A rival answers with their own terms. */
-    counterOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, give: Hand, want: Hand) => {
-      if (G.stage !== 'main' || isCurrent(ctx, playerID)) return INVALID_MOVE;
-      const base = G.offers.find((x) => x.id === offerId);
-      if (!base) return INVALID_MOVE;
-      const g = normHand(give);
-      const w = normHand(want);
-      if (handSize(g) < 1 || handSize(w) < 1 || !canAfford(G.players[playerID].hand, g)) return INVALID_MOVE;
-      G.offers = G.offers.filter((x) => !(x.from === playerID && x.counterTo === offerId));
-      base.responses[playerID] = 'decline';
-      const id = G.nextOfferId++;
-      G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId });
-      log(G, playerID, `${says(G, playerID, 'counters', 'counter')}: ${handText(g)} for ${handText(w)}.`, 'trade');
+    counterOffer: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, give: Hand, want: Hand) => {
+        if (G.stage !== 'main' || isCurrent(ctx, playerID)) return INVALID_MOVE;
+        const base = G.offers.find((x) => x.id === offerId);
+        if (!base) return INVALID_MOVE;
+        const g = normHand(give);
+        const w = normHand(want);
+        if (handSize(g) < 1 || handSize(w) < 1 || !canAfford(G.players[playerID].hand, g)) return INVALID_MOVE;
+        if (RESOURCES.some((r) => g[r] > 0 && w[r] > 0)) return INVALID_MOVE;
+        G.offers = G.offers.filter((x) => !(x.from === playerID && x.counterTo === offerId));
+        base.responses[playerID] = 'decline';
+        const id = G.nextOfferId++;
+        G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId });
+        log(G, playerID, `${says(G, playerID, 'counters', 'counter')}: ${handText(g)} for ${handText(w)}.`, 'trade');
+      },
     },
 
     /** The active player closes a deal: with an accepter of their own offer, or by accepting a counter. */
@@ -714,16 +763,21 @@ export const Unicornist: Game<G, any, SetupData> = {
     },
 
     /** The sender withdraws a term sheet, or the active player turns down a counter-offer made to them. */
-    cancelOffer: ({ G, playerID }: MoveCtx, offerId: number) => {
-      const o = G.offers.find((x) => x.id === offerId);
-      if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
-      G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
-      if (o.from === playerID && o.to === 'all') log(G, playerID, `${says(G, playerID, 'withdraws', 'withdraw')} the term sheet.`, 'trade');
-      else if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
+    cancelOffer: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, playerID }: MoveCtx, offerId: number) => {
+        const o = G.offers.find((x) => x.id === offerId);
+        if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
+        G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
+        // Offers and withdrawals stay out of the log (only closed deals are history), as on other online tables
+        if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
+      },
     },
 
     endTurn: ({ G, ctx, playerID, events }: MoveCtx) => {
       if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      G.players[playerID].missed = 0;
       checkWin(G, playerID);
       if (G.winner) return;
       G.stage = 'preroll';
@@ -737,13 +791,64 @@ export const Unicornist: Game<G, any, SetupData> = {
         recordQuarter(G);
         G.turn += 1;
       }
+      armClock(G, next);
       events.endTurn({ next });
     },
 
-    chat: ({ G, playerID }: MoveCtx, text: string) => {
-      const t = String(text || '').trim().slice(0, 140);
-      if (!t) return INVALID_MOVE;
-      log(G, playerID, `${nameOf(G, playerID)}: ${t}`, 'chat');
+    /** Online: the shared turn clock ran out. Any seat may call it; the server checks the clock. */
+    timeout: {
+      ignoreStaleStateID: true,
+      client: false,
+      move: (mc: MoveCtx) => {
+        const { G, ctx, random } = mc;
+        if (!G.deadline || !G.options.turnSeconds || G.stage === 'lobby' || G.winner || Date.now() < G.deadline) return INVALID_MOVE;
+        const call = (pid: string, name: string, ...args: any[]) => {
+          const m = (Unicornist.moves as any)[name];
+          return (typeof m === 'function' ? m : m.move)({ ...mc, playerID: pid }, ...args);
+        };
+        if (G.stage === 'discard') {
+          // Idle discarders burn at random, as on other online tables
+          for (const [pid, need] of Object.entries(G.discardPending)) {
+            const pool: Resource[] = [];
+            for (const r of RESOURCES) for (let i = 0; i < G.players[pid].hand[r]; i++) pool.push(r);
+            const c = emptyHand();
+            for (const r of shuffle(pool, () => random.Number()).slice(0, need)) c[r] += 1;
+            call(pid, 'discard', c);
+          }
+          return;
+        }
+        const cur = ctx.currentPlayer;
+        const p = G.players[cur];
+        p.missed = (p.missed || 0) + 1;
+        log(G, cur, `⏱ ${nameOf(G, cur)} ran out of time.`, 'info');
+        for (let i = 0; i < 8 && !G.winner; i++) {
+          const stage = G.stage as G['stage'];
+          if (stage === 'preroll') call(cur, 'roll');
+          else if (stage === 'main') {
+            clearOffers(G);
+            const missed = p.missed;
+            call(cur, 'endTurn');
+            p.missed = missed; // endTurn by the player resets it; a timeout doesn't
+            return;
+          } else if (stage === 'discard' || stage === 'over') return; // the discarders get their own clock
+          else {
+            const a = botStep(G, ctx, cur, newMemory());
+            if (!a) return;
+            call(cur, a.move, ...a.args);
+            if (stage === 'setupFeature') return; // that ended the placement turn
+          }
+        }
+      },
+    },
+
+    chat: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, playerID }: MoveCtx, text: string) => {
+        const t = String(text || '').trim().slice(0, 140);
+        if (!t) return INVALID_MOVE;
+        log(G, playerID, `${nameOf(G, playerID)}: ${t}`, 'chat');
+      },
     },
   },
 
@@ -756,7 +861,11 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (pid === playerID || G.winner) players[pid] = { ...p, handCount };
       else players[pid] = { ...p, handCount, hand: emptyHand(), rd: p.rd.map(() => ({ type: 'hidden' as any, bought: 0 })) };
     }
-    return { ...G, players, deck: G.deck.map(() => 'hidden' as any), diceDeck: [] };
+    // Only the thief and the victim learn which card a steal took.
+    const fx = G.fx.map((e) =>
+      e.type === 'steal' && !G.winner && playerID !== e.pid && playerID !== e.data?.victim ? { ...e, data: { victim: e.data?.victim } } : e,
+    );
+    return { ...G, players, fx, deck: G.deck.map(() => 'hidden' as any), diceDeck: [] };
   },
 };
 

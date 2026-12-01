@@ -26,9 +26,9 @@ function ownInsights(G: G, pid: string, voice: Voice): Insight[] {
   const nameOf = (p: string) => G.players[p]?.name ?? 'Someone';
   const I = voice === 'me' ? 'me' : voice === 'you' ? 'you' : G.players[pid]?.name.split(' ')[0] ?? 'them';
 
-  if (s.hacked >= 2) add('hacked', '!', won ? `Got hacked ${s.hacked} times and still IPO'd` : `Got hacked ${s.hacked} times. The Hack had a favourite`, (won ? 14 : 8) + s.hacked * 6);
+  if (s.hacked >= 2) add('hacked', '!', won ? `Got hacked ${s.hacked} times and still IPO'd` : `Got hacked ${s.hacked} times. The Hack had a favorite`, (won ? 14 : 8) + s.hacked * 6);
   if (s.trades >= 3) add('deals', '⇄', `Closed ${s.trades} B2B deals. Networking pays`, 6 + s.trades * 4);
-  if (s.longestChain >= 5) add('chain', '━', `Longest PMF streak: ${s.longestChain} Features`, 8 + (s.longestChain - 4) * 6);
+  if (s.longestChain >= 5) add('chain', '━', `Longest Feature chain: ${s.longestChain}`, 8 + (s.longestChain - 4) * 6);
   if (s.bestHaul >= 4) add('haul', '+', `Biggest single-roll haul: +${s.bestHaul} cards`, 4 + (s.bestHaul - 3) * 9);
   const rolls = s.rolls.map((n, t) => [t, n] as const).filter(([t]) => t >= 2);
   const fav = rolls.slice().sort((a, b) => b[1] - a[1])[0];
@@ -40,7 +40,7 @@ function ownInsights(G: G, pid: string, voice: Voice): Insight[] {
   if (thief && thief[1] >= 2) add('nemesis', '☠', `Nemesis: ${nameOf(thief[0])} stole from ${I} ${plural(thief[1], 'time')}`, 10 + thief[1] * 7);
   if (won && s.lastAt >= 3) add('comeback', '↗', `Comeback: was dead last in Quarter ${s.lastAt}`, 18 + s.lastAt * 3);
   if (s.steals >= 3) add('thief', '⌁', `Ran ${s.steals} successful Hacks`, 4 + s.steals * 5);
-  if (won && G.turn <= 13) add('speed', '»', `IPO'd in just ${G.turn} quarters`, 10 + (16 - G.turn) * 6);
+  if (won && G.turn <= 13) add('speed', '»', `IPO'd in just ${plural(G.turn, 'quarter')}`, 10 + (16 - G.turn) * 6);
   if (won && G.turn >= 6 && s.ledQuarters >= Math.max(4, (G.turn - 1) * 0.7)) add('wire', '★', `Led ${s.ledQuarters} of ${G.turn - 1} quarters. Never looked back`, 14 + s.ledQuarters);
   if (s.rdBought >= 4) add('rd', '?', `Funded ${s.rdBought} R&D projects. Lab coat earned`, 4 + s.rdBought * 4);
   const patents = (G.players[pid]?.rd || []).filter((c) => c.type === 'patent').length;

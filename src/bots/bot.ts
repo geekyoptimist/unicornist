@@ -24,6 +24,8 @@ import { PERSONA_BY_ID, Persona } from './founders';
  * bar uses this value too. Only the bot's first sheet of a quarter waits for humans at all.
  */
 export const HUMAN_OFFER_WINDOW_MS = 6000;
+/** Even when a bot accepts at once, a human who can pay gets this long to answer first. */
+export const HUMAN_MIN_ANSWER_MS = 3000;
 /** A human pointing at (or countering) a bot's sheet pauses its clock, but never for more than this in total. */
 export const OFFER_HOLD_MAX_MS = 15000;
 
@@ -79,6 +81,14 @@ export const newMemory = (): BotMemory => ({
 });
 
 const DEFAULT_PERSONA = PERSONA_BY_ID['musk'];
+
+/** A trade where the bot pays `pay` to get `get` is no worse than the Open Market and at most 1 card uneven. */
+function fairDeal(G: G, pid: string, pay: Hand, get: Hand): boolean {
+  const payN = handSize(pay);
+  const getN = Math.max(1, handSize(get));
+  if (payN > handSize(get) + 1) return false;
+  return !RESOURCES.some((r) => pay[r] > 0 && pay[r] >= bankRate(G, pid, r) * getN);
+}
 
 function persona(G: G, pid: string): Persona {
   return PERSONA_BY_ID[G.players[pid].persona || ''] || DEFAULT_PERSONA;
@@ -219,7 +229,7 @@ function needValues(G: G, pid: string, per: Persona, goal: Goal): Record<Resourc
     v += deficit * 2.2;
     v -= Math.min(surplus, 4) * 0.35;
     v += prod[r] === 0 ? 0.4 : prod[r] < 3 ? 0.2 : 0;
-    out[r] = Math.max(0.1, v);
+    out[r] = Math.max(0.45, v); // a spare card is still worth about a quarter of a needed one (the bank rate)
   }
   return out;
 }
@@ -332,7 +342,8 @@ export function botStep(G: G, ctx: Ctx, pid: string, mem: BotMemory, rand: () =>
       const canPay = canAfford(me.hand, o.want);
       const gain = handValue(o.give, vals) - handValue(o.want, vals);
       const threat = publicValuation(G, o.from) >= G.options.target - 2;
-      if (canPay && !threat && gain > 0.15 * (1.75 - per.generosity)) return { move: 'respondOffer', args: [o.id, true] };
+      // Never pay more than the Open Market would charge, and never more than 1 extra card.
+      if (canPay && !threat && fairDeal(G, pid, o.want, o.give) && gain > 0.15 * (1.75 - per.generosity)) return { move: 'respondOffer', args: [o.id, true] };
       // Maybe counter: offer what they want, ask for something we need more
       if (canPay && !threat && !mem.countered[o.id] && rand() < per.tradeEagerness * (0.3 + 0.4 * per.stubbornness)) {
         mem.countered[o.id] = true;
@@ -438,7 +449,13 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       const acc = Object.entries(o.responses).filter(([, r]) => r === 'accept').map(([p]) => p);
       const goal = chooseGoal(G, pid, per);
       const vals = needValues(G, pid, per, goal);
-      // Prefer accepting the weakest partner
+      // Who can still answer: a rival who visibly holds fewer cards than we ask for can't pay, so don't wait on them.
+      if (!mem.waitStart) mem.waitStart = Date.now();
+      const wantN0 = handSize(o.want);
+      const humanCanStillAnswer =
+        mem.offersSent <= 1 && G.order.some((p) => p !== pid && !G.players[p].isBot && !o.responses[p] && (G.players[p].handCount ?? handSize(G.players[p].hand)) >= wantN0);
+      // Prefer accepting the weakest partner, but give a human a fair moment to answer before closing with a bot
+      if (acc.length && humanCanStillAnswer && !acc.some((p) => !G.players[p].isBot) && Date.now() - mem.waitStart < HUMAN_MIN_ANSWER_MS) return null;
       if (acc.length) {
         acc.sort((a, b) => publicValuation(G, a) - publicValuation(G, b));
         mem.waitingOffer = null;
@@ -448,14 +465,12 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       for (const c of counters) {
         // they give c.give, we give c.want
         const gain = handValue(c.give, vals) - handValue(c.want, vals);
-        if (gain > per.stubbornness * 0.5 && canAfford(hand, c.want) && publicValuation(G, c.from) < G.options.target - 2) {
+        if (fairDeal(G, pid, c.want, c.give) && gain > per.stubbornness * 0.5 && canAfford(hand, c.want) && publicValuation(G, c.from) < G.options.target - 2) {
           mem.waitingOffer = null;
           return { move: 'acceptOffer', args: [c.id] };
         }
       }
       mem.waitSteps += 1;
-      if (!mem.waitStart) mem.waitStart = Date.now();
-      // Who can still answer: a rival who visibly holds fewer cards than we ask for can't pay, so don't wait on them.
       const wantN = handSize(o.want);
       const canAnswer = (p: string) => p !== pid && !o.responses[p] && (G.players[p].handCount ?? handSize(G.players[p].hand)) >= wantN;
       const open = G.order.filter(canAnswer);

@@ -112,57 +112,48 @@ export function generateBoard(rand: Rand): Board {
   const { hexes, vertices, edges } = geometry();
   const nbrs = hexNeighbours(hexes);
 
-  let best: { sectors: SectorType[]; demand: (number | null)[]; score: number } | null = null;
-  for (let attempt = 0; attempt < 400; attempt++) {
-    const sectors = shuffle(SECTOR_BAG, rand);
-    // Same-sector neighbours (count of pairs)
+  // 1) Sectors: retry until there are at most 2 same-sector neighbour pairs (cheap, ~3% pass rate).
+  let sectors: SectorType[] = shuffle(SECTOR_BAG, rand);
+  for (let t = 0; t < 5000; t++) {
     let clumps = 0;
     for (let i = 0; i < 19; i++) for (const j of nbrs[i]) if (j > i && sectors[i] === sectors[j]) clumps++;
-    if (clumps > 2) continue;
-
+    if (clumps <= 2) break;
+    sectors = shuffle(SECTOR_BAG, rand);
+  }
+  // 2) Numbers on that layout. 6 and 8 never touch (hard rule, as in the classic game);
+  // matching neighbours, hot intersections and an uneven pip spread are scored.
+  const ideal: Record<string, number> = { cash: 4, code: 3, talent: 4, users: 4, ip: 3 }; // tiles per resource
+  let best: { demand: (number | null)[]; score: number } | null = null;
+  for (let attempt = 0; attempt < 5000; attempt++) {
     const nums = shuffle(DEMAND_BAG, rand);
-    const demand: (number | null)[] = [];
     let k = 0;
-    for (let i = 0; i < 19; i++) demand.push(sectors[i] === 'saturated' ? null : nums[k++]);
-
-    let bad = false;
-    for (let i = 0; i < 19 && !bad; i++) {
+    const demand = sectors.map((s) => (s === 'saturated' ? null : nums[k++]));
+    let red = false;
+    let same = 0;
+    for (let i = 0; i < 19 && !red; i++) {
       for (const j of nbrs[i]) {
         const a = demand[i];
         const b = demand[j];
-        if (a == null || b == null) continue;
-        if ((a === 6 || a === 8) && (b === 6 || b === 8)) bad = true;
-        if (a === b) bad = true;
+        if (a == null || b == null || j < i) continue;
+        if ((a === 6 || a === 8) && (b === 6 || b === 8)) red = true;
+        if (a === b) same++;
       }
     }
-    if (bad) continue;
-
-    // Spread: per-resource pip totals should be close to their share, and no hot intersection.
+    if (red) continue;
     let maxV = 0;
-    for (const v of vertices) {
-      const p = v.hexes.reduce((s, h) => s + pips(demand[h]), 0);
-      maxV = Math.max(maxV, p);
-    }
-    if (maxV > 12) continue;
+    for (const v of vertices) maxV = Math.max(maxV, v.hexes.reduce((s, h) => s + pips(demand[h]), 0));
     const per: Record<string, number> = {};
     for (let i = 0; i < 19; i++) per[sectors[i]] = (per[sectors[i]] || 0) + pips(demand[i]);
-    const ideal: Record<string, number> = { cash: 4, code: 4, talent: 4, users: 3, ip: 3 };
     let dev = 0;
     for (const r of Object.keys(ideal)) dev += Math.abs(per[r] / ideal[r] - 58 / 18);
-    const score = dev + clumps * 0.5 + (maxV > 11 ? 1 : 0);
-    if (!best || score < best.score) best = { sectors, demand, score };
-    if (score < 1.2) break;
+    const score = dev + same + Math.max(0, maxV - 11) * 2;
+    if (!best || score < best.score) best = { demand, score };
+    if (score < 1.2 || attempt > 600) break;
   }
-  if (!best) {
-    // Extremely unlikely; fall back to the last shuffle without constraints.
-    const sectors = shuffle(SECTOR_BAG, rand);
-    const nums = shuffle(DEMAND_BAG, rand);
-    let k = 0;
-    best = { sectors, demand: sectors.map((s) => (s === 'saturated' ? null : nums[k++])), score: 99 };
-  }
+  const layout = { sectors, demand: best!.demand };
   hexes.forEach((h, i) => {
-    h.sector = best!.sectors[i];
-    h.demand = best!.demand[i];
+    h.sector = layout.sectors[i];
+    h.demand = layout.demand[i];
   });
 
   // Ports: 9 coastal edges spread evenly around the coast.

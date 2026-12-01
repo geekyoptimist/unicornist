@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { Client } from 'boardgame.io/react';
 import { Local, SocketIO } from 'boardgame.io/multiplayer';
 import { LobbyClient } from 'boardgame.io/client';
@@ -11,13 +11,20 @@ import { Board3D } from './ui/Board3D';
 import { PARODY_DISCLAIMER, PERSONAS, PERSONA_BY_ID, randomLineup } from './bots/founders';
 import { FounderBadge } from './ui/FounderBadge';
 import { startBots } from './bots/runner';
+import { botStep, newMemory } from './bots/bot';
+
+// Dev-only: lets a playtest script drive your seat with the bot brain
+if ((import.meta as any).env?.DEV) (window as any).__uniBot = { botStep, newMemory };
 import { getSpeed } from './ui/prefs';
 import { RulesModal } from './ui/Rules';
-import { PLAYER_COLORS } from './ui/theme';
+import { PLAYER_COLORS, money } from './ui/theme';
 import { sfx } from './ui/sound';
+import { Run, Challenge, setRun, runFromLocation, clearLocationRun, dailySetup, dailyState, liveStreak, getStartup, setStartup, randomStartup, rivalState, nemesis, trophyCount } from './ui/run';
 
 const SERVER = (import.meta as any).env?.VITE_SERVER_URL || (location.protocol.startsWith('http') ? location.origin : '');
 const DEMO = new URLSearchParams(location.search).has('demo');
+// Shared turn clock for rooms with friends (`?turn=N` on the page that creates the room shortens it for testing).
+const ROOM_TURN_SECONDS = Math.max(10, Number(new URLSearchParams(location.search).get('turn')) || 90);
 const DEMO_SPEED = Number(new URLSearchParams(location.search).get('speed') || 1);
 const ONLINE_ENABLED = !!SERVER && (import.meta as any).env?.VITE_OFFLINE !== '1';
 
@@ -53,19 +60,33 @@ export default function App() {
   }, []);
 
   const goHome = () => {
+    clearLocationRun();
     if (solo) clearSolo(solo.key);
     setSolo(null);
     if (location.hash) location.hash = '';
     setRoute({ name: 'home' });
   };
 
-  if (solo) return <SoloGame key={solo.key} save={solo} onExit={goHome} />;
+  if (solo) {
+    const rematch = () => {
+      clearSolo(solo.key);
+      // Free games get a fresh board; a Daily or challenge rematch replays the same board
+      const run: Run = solo.run?.kind === 'free' || !solo.run ? { kind: 'free', seed: `f-${Math.random().toString(36).slice(2, 10)}` } : solo.run;
+      const next = { ...solo, key: Date.now(), run };
+      store('uni-solo', next);
+      setSolo(next);
+    };
+    return <SoloGame key={solo.key} save={solo} onExit={goHome} onRematch={rematch} />;
+  }
   if (DEMO) return <SoloGame save={{ seats: PERSONAS.slice(0, 4).map((p) => ({ name: p.name, isBot: true, persona: p.id })), options: {}, key: 0 }} onExit={() => (location.href = location.pathname)} demo />;
   if (route.name === 'room') return <OnlineRoom matchID={route.matchID} onExit={goHome} />;
   return (
     <Home
-      onSolo={(seats, options) => {
-        const save = { seats, options, key: Date.now() };
+      onSolo={(seats, options, run) => {
+        // Every solo game gets a seed, so any finished game can be sent as a "beat my run" challenge
+        const r: Run = run || { kind: 'free', seed: `f-${Math.random().toString(36).slice(2, 10)}` };
+        clearLocationRun();
+        const save = { seats, options, key: Date.now(), run: r };
         store('uni-solo', save);
         setSolo(save);
       }}
@@ -98,6 +119,7 @@ interface SoloSave {
   seats: SeatConfig[];
   options: Partial<GameOptions>;
   key: number;
+  run?: Run;
 }
 function clearSolo(key: number) {
   try {
@@ -129,14 +151,14 @@ function OptionsPicker({ value, onChange }: { value: Partial<GameOptions>; onCha
         Balanced dice (every total comes up as often as the odds say)
       </label>
       <label className="check">
-        <input type="checkbox" checked={value.friendlyHack ?? true} onChange={(e) => onChange({ ...value, friendlyHack: e.target.checked })} />
+        <input type="checkbox" checked={value.friendlyHack ?? false} onChange={(e) => onChange({ ...value, friendlyHack: e.target.checked })} />
         Too small to hack (founders at $200M or less are safe)
       </label>
     </details>
   );
 }
 
-function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Partial<GameOptions>) => void; onRoom: (id: string) => void; onResume: (s: SoloSave) => void }) {
+function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Partial<GameOptions>, run?: Run) => void; onRoom: (id: string) => void; onResume: (s: SoloSave) => void }) {
   const [options, setOptions] = useState<Partial<GameOptions>>(store<Partial<GameOptions>>('uni-options') || {});
   const saved = useMemo(() => store<SoloSave>('uni-solo'), []);
   const changeOptions = (o: Partial<GameOptions>) => {
@@ -145,11 +167,17 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   };
   const [wake, setWake] = useState('');
   const [name, setName] = useState<string>(store<string>('uni-name') || '');
-  const [picked, setPicked] = useState<string[]>(['jobs', 'zuckerberg', 'bezos']);
+  const [picked, setPicked] = useState<string[]>(() => (store<string[]>('uni-picked') || ['jobs', 'zuckerberg', 'bezos']).filter((id) => PERSONA_BY_ID[id]));
+  const [pickOpen, setPickOpen] = useState(false);
   const [rules, setRules] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [friendsSize, setFriendsSize] = useState(4);
+  const [startup, setStartupName] = useState<string>(getStartup());
+  const linked = useMemo(() => runFromLocation(), []);
+  const daily = useMemo(() => dailySetup(), []);
+  const dailyDone = useMemo(() => dailyState().results[daily.day], [daily.day]);
+  const streak = useMemo(() => liveStreak(), []);
 
   const toggle = (id: string) => {
     sfx.click();
@@ -157,12 +185,25 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   };
   const myName = name.trim() || 'You';
 
-  const startSolo = () => {
+  const seatsFor = (bots: string[]): SeatConfig[] => [{ name: myName, isBot: false, persona: null }, ...bots.map((id) => ({ name: PERSONA_BY_ID[id].name, isBot: true, persona: id }))];
+  const begin = () => {
     store('uni-name', name.trim());
-    const bots = picked.length >= 2 ? picked : ['jobs', 'zuckerberg'];
-    const seats: SeatConfig[] = [{ name: myName, isBot: false, persona: null }, ...bots.map((id) => ({ name: PERSONA_BY_ID[id].name, isBot: true, persona: id }))];
+    setStartup(startup);
     if (saved) clearSolo(saved.key);
-    onSolo(seats, options);
+  };
+  const startSolo = () => {
+    begin();
+    store('uni-picked', picked);
+    onSolo(seatsFor(picked.length >= 2 ? picked : ['jobs', 'zuckerberg']), options);
+  };
+  const startDaily = () => {
+    begin();
+    onSolo(seatsFor(daily.bots), daily.options, { kind: 'daily', seed: daily.seed, day: daily.day });
+  };
+  const startChallenge = () => {
+    const ch = linked.challenge!;
+    begin();
+    onSolo(seatsFor(ch.bots), ch.options, { kind: 'challenge', seed: ch.seed, day: ch.day, challenge: ch });
   };
 
   const createRoom = async () => {
@@ -176,7 +217,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
       let created: { matchID: string } | null = null;
       while (!created) {
         try {
-          created = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, setupData: { options } });
+          created = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, unlisted: true, setupData: { options: { ...options, turnSeconds: ROOM_TURN_SECONDS } } });
         } catch (e) {
           if (Date.now() - t0 > 75000) throw e;
           setWake(`Waking up the game server… ${Math.round((Date.now() - t0) / 1000)}s (free hosting naps when idle)`);
@@ -184,8 +225,11 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         }
       }
       const { matchID } = created;
-      const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: '0', playerName: myName });
-      store(`uni-room-${matchID}`, { playerID: '0', credentials: j.playerCredentials, name: myName });
+      // Online, "You" would read as second person to everyone else ("You roll 8"), so a blank name becomes Host
+      const hostName = name.trim() || 'Host';
+      const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: '0', playerName: hostName });
+      store(`uni-room-${matchID}`, { playerID: '0', credentials: j.playerCredentials, name: hostName });
+      store(`uni-opts-${matchID}`, { options: { ...options, turnSeconds: ROOM_TURN_SECONDS } });
       onRoom(matchID);
     } catch (e: any) {
       setErr("Couldn't reach the game server. Try again in a moment, or play solo.");
@@ -205,31 +249,81 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
           Unicornist<span className="title-horn">🦄</span>
         </h1>
         <p className="tagline">Build startups. Dodge Hacks. Race to a $1B IPO.</p>
-        <label className="field">
-          <span>Your founder name</span>
-          <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
-        </label>
+        {linked.challenge && <ChallengeBanner ch={linked.challenge} onAccept={startChallenge} />}
+        <div className="field-row">
+          <label className="field">
+            <span>Your founder name</span>
+            <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="field-label-row">
+              Your startup
+              <button type="button" className="link tiny" onClick={() => setStartupName(randomStartup())} title="Suggest a name" aria-label="Suggest a startup name">
+                🎲 suggest
+              </button>
+            </span>
+            <input value={startup} maxLength={24} placeholder="e.g. Rocketly" onChange={(e) => setStartupName(e.target.value)} />
+          </label>
+        </div>
 
         {saved && (
           <button className="btn primary big wide resume" onClick={() => onResume(saved)}>
             Resume your game vs {saved.seats.filter((x) => x.isBot).length} bots
           </button>
         )}
+        <section className={`mode daily ${linked.daily ? 'glow' : ''}`}>
+          <div className="daily-head">
+            <h2>
+              Daily Board <span className="daily-no">#{daily.day}</span>
+            </h2>
+            {streak > 0 && (
+              <span className="streak" title="Daily streak">
+                🔥 {streak}
+              </span>
+            )}
+          </div>
+          <p className="muted">Same board, same dice and same rivals for everyone today. Your first finish counts.</p>
+          <div className="daily-rivals">
+            {daily.bots.map((id) => (
+              <span key={id} className="daily-rival">
+                <FounderBadge id={id} size={26} />
+                {PERSONA_BY_ID[id].name}
+              </span>
+            ))}
+          </div>
+          {dailyDone && (
+            <p className="daily-done">
+              Today: {dailyDone.won ? `IPO in ${dailyDone.quarters} quarters 🦄` : `$${dailyDone.val * 100}M, finished #${dailyDone.rank}`}. Replays are just for fun.
+            </p>
+          )}
+          <button className={`btn ${dailyDone ? '' : 'primary'} big wide`} onClick={startDaily}>
+            {dailyDone ? 'Replay today’s board' : 'Play today’s board'}
+          </button>
+        </section>
         <section className="mode">
           <h2>Play vs founder bots</h2>
-          <FounderPicker
-            picked={picked}
-            onToggle={toggle}
-            onRandom={() => {
-              sfx.click();
-              setPicked(randomLineup(3));
-            }}
-            hint="Pick 2 or 3 rivals."
-          />
-          <OptionsPicker value={options} onChange={changeOptions} />
           <button className="btn primary big wide" onClick={startSolo} disabled={picked.length < 2}>
-            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${picked.length} bots`}
+            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${listFirst(picked)}`}
           </button>
+          <button type="button" className="btn wide change-rivals" onClick={() => setPickOpen((o) => !o)} aria-expanded={pickOpen}>
+            {pickOpen ? 'Done choosing rivals' : 'Change rivals and options'}
+          </button>
+          {pickOpen && (
+            <>
+              <FounderPicker
+                picked={picked}
+                onToggle={toggle}
+                onRandom={() => {
+                  sfx.click();
+                  setPicked(randomLineup(3));
+                }}
+                hint="Pick 2 or 3 rivals."
+                trophies
+              />
+              <OptionsPicker value={options} onChange={changeOptions} />
+            </>
+          )}
+          {!pickOpen && <TrophyLine />}
         </section>
 
         {ONLINE_ENABLED && (
@@ -259,7 +353,10 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
 }
 
 /** Founder bot cards: monogram, name, company, archetype and a play-style hint. */
-function FounderPicker({ picked, onToggle, onRandom, hint, compact }: { picked: string[]; onToggle: (id: string) => void; onRandom: () => void; hint: string; compact?: boolean }) {
+function FounderPicker({ picked, onToggle, onRandom, hint, compact, trophies }: { picked: string[]; onToggle: (id: string) => void; onRandom: () => void; hint: string; compact?: boolean; trophies?: boolean }) {
+  const rivals = useMemo(() => (trophies ? rivalState() : null), [trophies]);
+  const nem = useMemo(() => (trophies ? nemesis() : null), [trophies]);
+  const count = useMemo(() => (trophies ? trophyCount() : 0), [trophies]);
   return (
     <div className={`fpick ${compact ? 'compact' : ''}`}>
       <div className="fpick-head">
@@ -287,12 +384,81 @@ function FounderPicker({ picked, onToggle, onRandom, hint, compact }: { picked: 
                   ✓
                 </span>
               )}
+              {rivals && rivals.beat[p.id] > 0 && (
+                <span className="f-trophy" title={`You've beaten ${p.name} ${rivals.beat[p.id]} time${rivals.beat[p.id] === 1 ? '' : 's'}`}>
+                  🏆{rivals.beat[p.id] > 1 ? ` ${rivals.beat[p.id]}` : ''}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
+      {trophies && (
+        <p className="trophy-line">
+          <b>🏆 {count}/8 founders beaten</b>
+          {count === 8 ? ' · You beat them all. Legend.' : count === 0 ? ' · Finish ahead of a founder to win their trophy.' : ''}
+          {nem && (
+            <>
+              {' · '}
+              <span className="nemesis">
+                Nemesis: {PERSONA_BY_ID[nem.id].name} ({nem.times} wins over you)
+              </span>
+            </>
+          )}
+        </p>
+      )}
       <p className="disclaimer">{PARODY_DISCLAIMER}</p>
     </div>
+  );
+}
+
+/** "Jobs, Bezos and Zuckerberg" from persona ids (surnames keep the button short). */
+function listFirst(ids: string[]) {
+  const n = ids.map((id) => PERSONA_BY_ID[id].name.split(' ').slice(-1)[0]);
+  return n.length <= 1 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+}
+
+/** Compact trophy summary for the home screen when the picker is closed. */
+function TrophyLine() {
+  const count = useMemo(() => trophyCount(), []);
+  const nem = useMemo(() => nemesis(), []);
+  if (!count && !nem) return null;
+  return (
+    <p className="trophy-line">
+      <b>🏆 {count}/8 founders beaten</b>
+      {nem && (
+        <>
+          {' · '}
+          <span className="nemesis">Nemesis: {PERSONA_BY_ID[nem.id].name}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Shown when someone opens a "beat my run" link. */
+function ChallengeBanner({ ch, onAccept }: { ch: Challenge; onAccept: () => void }) {
+  const s = ch.score;
+  return (
+    <section className="challenge-banner" aria-label="Challenge">
+      <p className="cb-kicker">{ch.day ? `Daily #${ch.day} challenge` : 'You’ve been challenged'}</p>
+      <p className="cb-title">
+        <b>{ch.by}</b>
+        {ch.startup ? ` (${ch.startup})` : ''} {s.won ? `IPO’d in ${s.quarters} quarters.` : `reached $${s.val * 100}M.`} Can you beat it?
+      </p>
+      <div className="daily-rivals">
+        {ch.bots.map((id) => (
+          <span key={id} className="daily-rival">
+            <FounderBadge id={id} size={26} />
+            {PERSONA_BY_ID[id].name}
+          </span>
+        ))}
+      </div>
+      <p className="muted">Same board, same rivals, same dice to start.</p>
+      <button className="btn primary big wide" onClick={onAccept}>
+        Accept the challenge
+      </button>
+    </section>
   );
 }
 
@@ -303,11 +469,12 @@ function UniBoard(props: BoardProps<G> & ExtraProps) {
   return <GameScreen {...props} />;
 }
 
-function SoloGame({ save, onExit, demo }: { save: SoloSave; onExit: () => void; demo?: boolean }) {
+function SoloGame({ save, onExit, demo, onRematch }: { save: SoloSave; onExit: () => void; demo?: boolean; onRematch?: () => void }) {
   const { seats } = save;
   const { ClientC, stop } = useMemo(() => {
     const mp = demo ? Local() : Local({ persist: true, storageKey: `uni-solo-${save.key}` });
-    const game = withSetup({ seats, options: save.options });
+    setRun(demo ? undefined : { kind: 'free', ...save.run, solo: true, rematch: onRematch });
+    const game = withSetup({ seats, options: save.options }, save.run?.seed);
     const ClientC = Client({ game, board: UniBoard as any, multiplayer: mp, numPlayers: seats.length, debug: false, loading: Loading }) as any;
     const bots = seats.map((s, i) => ({ s, i })).filter((x) => x.s.isBot).map((x) => ({ playerID: String(x.i) }));
     const stop = startBots({ game, multiplayer: mp, numPlayers: seats.length, seats: bots, speed: demo ? () => DEMO_SPEED : getSpeed });
@@ -334,29 +501,39 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
   const [match, setMatch] = useState<any>(null);
   const [name, setName] = useState<string>(store<string>('uni-name') || '');
   const [err, setErr] = useState('');
+  const [gone, setGone] = useState(false);
+  const [watch, setWatch] = useState(false);
   const lobby = useMemo(() => new LobbyClient({ server: SERVER }), []);
 
   useEffect(() => {
-    if (creds) return;
+    if (creds || gone) return;
     let live = true;
     const load = () =>
       lobby
         .getMatch(GAME_NAME, matchID)
-        .then((m) => live && setMatch(m))
-        .catch(() => live && setErr('This room does not exist or the server is asleep. Try again in a few seconds.'));
+        .then((m) => {
+          if (!live) return;
+          setMatch(m);
+          setErr('');
+        })
+        .catch((e: any) => {
+          if (!live) return;
+          if (/404/.test(String(e?.message))) setGone(true);
+          else setErr('Waking up the game server (free hosting naps when idle). This page retries on its own…');
+        });
     load();
     const iv = setInterval(load, 3000);
     return () => {
       live = false;
       clearInterval(iv);
     };
-  }, [creds, matchID, lobby]);
+  }, [creds, matchID, lobby, gone]);
 
   const join = async () => {
     const free = match?.players?.find((p: any) => !p.name);
     if (!free) return setErr('This room is full.');
     try {
-      const nm = name.trim() || 'Founder';
+      const nm = name.trim() || `Founder ${Number(free.id) + 1}`;
       store('uni-name', name.trim());
       const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: String(free.id), playerName: nm });
       const c = { playerID: String(free.id), credentials: j.playerCredentials, name: nm };
@@ -367,6 +544,32 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
     }
   };
 
+  // Following the host into a rematch: take a seat without another click
+  const auto = useRef(false);
+  useEffect(() => {
+    if (creds || !match || auto.current || store<string>('uni-autojoin') !== matchID) return;
+    auto.current = true;
+    localStorage.removeItem('uni-autojoin');
+    join();
+  }, [match, creds]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!creds && watch) return <OnlineGame matchID={matchID} creds={null} onExit={onExit} />;
+  const full = !!match && match.players.every((p: any) => p.name);
+  if (!creds && gone) {
+    return (
+      <div className="home">
+        <div className="hero-board" aria-hidden>
+          <HeroBoard />
+        </div>
+        <main className="home-panel narrow">
+          <h1 className="title small">This room has closed</h1>
+          <p className="tagline">The link is old, or the game server restarted (rooms don't survive a restart yet). Start a new room and send your friends the new link.</p>
+          <button className="btn primary big wide" onClick={onExit}>
+            New game
+          </button>
+        </main>
+      </div>
+    );
+  }
   if (!creds) {
     return (
       <div className="home">
@@ -383,13 +586,24 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
               ))}
             </ul>
           )}
-          <label className="field">
-            <span>Your founder name</span>
-            <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
-          </label>
-          <button className="btn primary big wide" onClick={join} disabled={!match}>
-            Join the room
-          </button>
+          {full ? (
+            <>
+              <p className="muted">Every seat is taken{match.players.some((p: any) => p.data?.bot) ? ' and the game has started' : ''}. You can still watch.</p>
+              <button className="btn primary big wide" onClick={() => setWatch(true)}>
+                Watch the game
+              </button>
+            </>
+          ) : (
+            <>
+              <label className="field">
+                <span>Your founder name</span>
+                <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
+              </label>
+              <button className="btn primary big wide" onClick={join} disabled={!match}>
+                Join the room
+              </button>
+            </>
+          )}
           {err && <p className="err">{err}</p>}
           <button className="link" onClick={onExit}>
             Back
@@ -412,7 +626,7 @@ function stopRoomBots(matchID: string) {
   delete roomBots[matchID];
 }
 
-function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCreds; onExit: () => void }) {
+function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCreds | null; onExit: () => void }) {
   const ClientC = useMemo(
     () =>
       Client({
@@ -426,14 +640,39 @@ function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCr
   );
   // Host runs bots for bot seats (restored after a refresh), and stops them on leaving the room
   useEffect(() => {
-    if (creds.playerID === '0') {
+    if (creds?.playerID === '0') {
       const bots = store<{ playerID: string; credentials: string }[]>(`uni-bots-${matchID}`);
       if (bots?.length) startRoomBots(matchID, bots, store<number>(`uni-size-${matchID}`) || 4);
     }
     return () => stopRoomBots(matchID);
-  }, [matchID, creds.playerID]);
+  }, [matchID, creds?.playerID]);
   const invite = `${location.origin}${location.pathname}#/room/${matchID}`;
-  return <ClientC matchID={matchID} playerID={creds.playerID} credentials={creds.credentials} onExit={onExit} online inviteUrl={invite} turnSeconds={Number(new URLSearchParams(location.search).get('turn')) || 90} />;
+  const rematch = useMemo(
+    () =>
+      creds
+        ? {
+            host: creds.playerID === '0',
+            find: async () => (await (await fetch(`${SERVER}/rematch/${matchID}`)).json()).matchID as string | null,
+            start: async () => {
+              const lobby = new LobbyClient({ server: SERVER });
+              const old = await lobby.getMatch(GAME_NAME, matchID);
+              const st = store<{ options?: any }>(`uni-opts-${matchID}`);
+              const { matchID: id } = await lobby.createMatch(GAME_NAME, { numPlayers: old.players.length, unlisted: true, setupData: { options: st?.options || { turnSeconds: ROOM_TURN_SECONDS } } });
+              const j = await lobby.joinMatch(GAME_NAME, id, { playerID: '0', playerName: creds.name });
+              store(`uni-room-${id}`, { playerID: '0', credentials: j.playerCredentials, name: creds.name });
+              store(`uni-opts-${id}`, st || { options: { turnSeconds: ROOM_TURN_SECONDS } });
+              await fetch(`${SERVER}/rematch/${matchID}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ playerID: creds.playerID, credentials: creds.credentials, matchID: id }) });
+              location.hash = `#/room/${id}`;
+            },
+            join: (id: string) => {
+              store('uni-autojoin', id);
+              location.hash = `#/room/${id}`;
+            },
+          }
+        : undefined,
+    [creds, matchID],
+  );
+  return <ClientC rematch={rematch} matchID={matchID} playerID={creds?.playerID} credentials={creds?.credentials} onExit={onExit} online inviteUrl={invite} />;
 }
 
 function RoomLobby(props: BoardProps<G> & ExtraProps) {
@@ -443,6 +682,43 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
   const [picked, setPicked] = useState<string[]>(['jobs', 'zuckerberg', 'musk']);
   const host = playerID === '0';
   const seats = matchData || [];
+  // After a server restart the room comes back empty: our own seat has no name any more
+  const mine = seats.find((s: any) => String(s.id) === playerID);
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (!playerID || mine?.name) return setLost(false);
+    const t = setTimeout(() => setLost(true), 5000);
+    return () => clearTimeout(t);
+  }, [playerID, mine?.name]);
+  const leave = async () => {
+    // Free the seat (before the game starts), so the host doesn't start with a ghost player
+    try {
+      if (playerID && props.credentials && matchID) await new LobbyClient({ server: SERVER }).leaveMatch(GAME_NAME, matchID, { playerID, credentials: props.credentials });
+    } catch {
+      /* already gone */
+    }
+    try {
+      localStorage.removeItem(`uni-room-${matchID}`);
+    } catch {
+      /* private mode */
+    }
+    onExit();
+  };
+  const o = props.G.options;
+  const settings = [`${money(o.target)} to IPO`, o.turnSeconds ? `${o.turnSeconds}s quarter clock` : 'no clock', o.friendlyHack ? '"Too small to hack" on' : 'classic Hack', o.balancedDice ? 'balanced dice' : null].filter(Boolean).join(' · ');
+  if (lost) {
+    return (
+      <div className="home">
+        <main className="home-panel narrow">
+          <h1 className="title small">This room has closed</h1>
+          <p className="tagline">The game server restarted, and rooms don't survive a restart yet. Start a new room and send your friends the new link.</p>
+          <button className="btn primary big wide" onClick={leave}>
+            New game
+          </button>
+        </main>
+      </div>
+    );
+  }
 
   const start = async () => {
     setStarting(true);
@@ -464,10 +740,21 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
         config.push({ name: pname, isBot: true, persona: id });
       }
     }
-    store(`uni-bots-${matchID}`, botCreds);
-    store(`uni-size-${matchID}`, seats.length);
     moves.startGame(config, Date.now());
-    if (botCreds.length && matchID) startRoomBots(matchID, botCreds, seats.length);
+    if (!botCreds.length || !matchID) return;
+    // Bots play from the server, so they keep going if this tab closes. Older servers: run them here instead.
+    let onServer = false;
+    try {
+      const r = await fetch(`${SERVER}/bots/${matchID}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ seats: botCreds }) });
+      onServer = r.ok;
+    } catch {
+      /* fall back below */
+    }
+    if (!onServer) {
+      store(`uni-bots-${matchID}`, botCreds);
+      store(`uni-size-${matchID}`, seats.length);
+      startRoomBots(matchID, botCreds, seats.length);
+    }
   };
 
   return (
@@ -491,6 +778,7 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
             {copied ? 'Copied' : 'Copy link'}
           </button>
         </div>
+        <p className="muted room-settings">{settings}</p>
         <ul className="seat-list">
           {seats.map((s: any) => (
             <li key={s.id} style={{ ['--pc' as any]: PLAYER_COLORS[s.id % 4].hex }}>
@@ -515,7 +803,7 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
         ) : (
           <p className="waiting">Waiting for the host to start…</p>
         )}
-        <button className="link" onClick={onExit}>
+        <button className="link" onClick={leave}>
           Leave room
         </button>
       </main>
