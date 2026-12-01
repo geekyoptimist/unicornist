@@ -80,7 +80,13 @@ type MoveCtx = {
 function log(G: G, pid: string | null, text: string, kind: LogEntry['kind'] = 'info') {
   G.logN += 1;
   G.log.push({ n: G.logN, pid, text, kind });
-  if (G.log.length > 120) G.log.splice(0, G.log.length - 120);
+  // Chat can't push game history out: keep the last 120 game entries and the last 30 chat lines.
+  if (G.log.length > 120) {
+    const chats = G.log.filter((e) => e.kind === 'chat');
+    const game = G.log.filter((e) => e.kind !== 'chat');
+    const keep = new Set([...game.slice(-120), ...chats.slice(-30)]);
+    G.log = G.log.filter((e) => keep.has(e));
+  }
 }
 
 function fx(G: G, e: Omit<FxEvent, 'seq'>) {
@@ -452,17 +458,21 @@ export const Unicornist: Game<G, any, SetupData> = {
       client: false,
     },
 
-    discard: ({ G, playerID }: MoveCtx, cards: Hand) => {
-      if (G.stage !== 'discard') return INVALID_MOVE;
-      const need = G.discardPending[playerID];
-      if (!need || !validHand(cards)) return INVALID_MOVE;
-      const c = normHand(cards);
-      if (handSize(c) !== need || !canAfford(G.players[playerID].hand, c)) return INVALID_MOVE;
-      pay(G.players[playerID].hand, c, G.bank);
-      st(G, playerID).burned += need;
-      delete G.discardPending[playerID];
-      log(G, playerID, `Burn Rate: ${says(G, playerID, 'burns', 'burn')} ${need} cards (${handText(c)}).`, 'hack');
-      if (!Object.keys(G.discardPending).length) startHackMove(G, 'main');
+    discard: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, playerID }: MoveCtx, cards: Hand) => {
+        if (G.stage !== 'discard') return INVALID_MOVE;
+        const need = G.discardPending[playerID];
+        if (!need || !validHand(cards)) return INVALID_MOVE;
+        const c = normHand(cards);
+        if (handSize(c) !== need || !canAfford(G.players[playerID].hand, c)) return INVALID_MOVE;
+        pay(G.players[playerID].hand, c, G.bank);
+        st(G, playerID).burned += need;
+        delete G.discardPending[playerID];
+        log(G, playerID, `Burn Rate: ${says(G, playerID, 'burns', 'burn')} ${need} cards (${handText(c)}).`, 'hack');
+        if (!Object.keys(G.discardPending).length) startHackMove(G, 'main');
+      },
     },
 
     moveHack: {
@@ -663,27 +673,35 @@ export const Unicornist: Game<G, any, SetupData> = {
       log(G, playerID, `${says(G, playerID, 'offers', 'offer')} ${handText(g)} for ${handText(w)}.`, 'trade');
     },
 
-    respondOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
-      const o = G.offers.find((x) => x.id === offerId);
-      if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
-      if (accept && !canAfford(G.players[playerID].hand, o.want)) return INVALID_MOVE;
-      o.responses[playerID] = accept ? 'accept' : 'decline';
+    respondOffer: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
+        const o = G.offers.find((x) => x.id === offerId);
+        if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
+        if (accept && !canAfford(G.players[playerID].hand, o.want)) return INVALID_MOVE;
+        o.responses[playerID] = accept ? 'accept' : 'decline';
+      },
     },
 
     /** A rival answers with their own terms. */
-    counterOffer: ({ G, ctx, playerID }: MoveCtx, offerId: number, give: Hand, want: Hand) => {
-      if (G.stage !== 'main' || isCurrent(ctx, playerID)) return INVALID_MOVE;
-      const base = G.offers.find((x) => x.id === offerId);
-      if (!base) return INVALID_MOVE;
-      const g = normHand(give);
-      const w = normHand(want);
-      if (handSize(g) < 1 || handSize(w) < 1 || !canAfford(G.players[playerID].hand, g)) return INVALID_MOVE;
-      if (RESOURCES.some((r) => g[r] > 0 && w[r] > 0)) return INVALID_MOVE;
-      G.offers = G.offers.filter((x) => !(x.from === playerID && x.counterTo === offerId));
-      base.responses[playerID] = 'decline';
-      const id = G.nextOfferId++;
-      G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId });
-      log(G, playerID, `${says(G, playerID, 'counters', 'counter')}: ${handText(g)} for ${handText(w)}.`, 'trade');
+    counterOffer: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, give: Hand, want: Hand) => {
+        if (G.stage !== 'main' || isCurrent(ctx, playerID)) return INVALID_MOVE;
+        const base = G.offers.find((x) => x.id === offerId);
+        if (!base) return INVALID_MOVE;
+        const g = normHand(give);
+        const w = normHand(want);
+        if (handSize(g) < 1 || handSize(w) < 1 || !canAfford(G.players[playerID].hand, g)) return INVALID_MOVE;
+        if (RESOURCES.some((r) => g[r] > 0 && w[r] > 0)) return INVALID_MOVE;
+        G.offers = G.offers.filter((x) => !(x.from === playerID && x.counterTo === offerId));
+        base.responses[playerID] = 'decline';
+        const id = G.nextOfferId++;
+        G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId });
+        log(G, playerID, `${says(G, playerID, 'counters', 'counter')}: ${handText(g)} for ${handText(w)}.`, 'trade');
+      },
     },
 
     /** The active player closes a deal: with an accepter of their own offer, or by accepting a counter. */
@@ -719,12 +737,16 @@ export const Unicornist: Game<G, any, SetupData> = {
     },
 
     /** The sender withdraws a term sheet, or the active player turns down a counter-offer made to them. */
-    cancelOffer: ({ G, playerID }: MoveCtx, offerId: number) => {
-      const o = G.offers.find((x) => x.id === offerId);
-      if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
-      G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
-      if (o.from === playerID && o.to === 'all') log(G, playerID, `${says(G, playerID, 'withdraws', 'withdraw')} the term sheet.`, 'trade');
-      else if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
+    cancelOffer: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, playerID }: MoveCtx, offerId: number) => {
+        const o = G.offers.find((x) => x.id === offerId);
+        if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
+        G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
+        if (o.from === playerID && o.to === 'all') log(G, playerID, `${says(G, playerID, 'withdraws', 'withdraw')} the term sheet.`, 'trade');
+        else if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
+      },
     },
 
     endTurn: ({ G, ctx, playerID, events }: MoveCtx) => {
@@ -745,10 +767,14 @@ export const Unicornist: Game<G, any, SetupData> = {
       events.endTurn({ next });
     },
 
-    chat: ({ G, playerID }: MoveCtx, text: string) => {
-      const t = String(text || '').trim().slice(0, 140);
-      if (!t) return INVALID_MOVE;
-      log(G, playerID, `${nameOf(G, playerID)}: ${t}`, 'chat');
+    chat: {
+      // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
+      ignoreStaleStateID: true,
+      move: ({ G, playerID }: MoveCtx, text: string) => {
+        const t = String(text || '').trim().slice(0, 140);
+        if (!t) return INVALID_MOVE;
+        log(G, playerID, `${nameOf(G, playerID)}: ${t}`, 'chat');
+      },
     },
   },
 
