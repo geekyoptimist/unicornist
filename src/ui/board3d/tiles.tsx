@@ -1,10 +1,10 @@
 import { useFrame } from '@react-three/fiber';
-import { memo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { Hex } from '../../game/types';
 import { INK } from '../theme';
 import { TOP, iconTexture, leaseTexture, tokenTexture } from './common';
-import { ICON_POS, LEASE_SIGN, hackedTerrainMaterial, terrainMaterial, tileGeometry, uTime } from './terrain';
+import { ICON_POS, LEASE_SIGN, dimTerrainMaterial, hackedTerrainMaterial, terrainMaterial, tileGeometry, uTime } from './terrain';
 
 // ---------- shared token geometry/materials (module singletons) ----------
 
@@ -85,12 +85,13 @@ function PickOverlay({ hover, selected }: { hover: boolean; selected: boolean })
   const wall = useRef<THREE.MeshBasicMaterial>(null);
   const fill = useRef<THREE.MeshBasicMaterial>(null);
   useFrame(() => {
-    const k = 0.5 + 0.5 * Math.sin(uTime.value * 4.5);
-    if (ring.current) ring.current.opacity = hover || selected ? 1 : 0.7 + 0.3 * k;
+    const k = 0.5 + 0.5 * Math.sin((uTime.value * Math.PI * 2) / 1.2);
+    if (ring.current) ring.current.opacity = hover || selected ? 1 : 0.45 + 0.55 * k;
     if (wall.current) wall.current.opacity = hover || selected ? 0.75 : 0.3 + 0.35 * k;
     if (fill.current) fill.current.opacity = hover ? 0.28 : selected ? 0.22 : 0;
   });
-  const col = hover || selected ? '#FFE94D' : '#FFFFFF';
+  // valid Hack targets pulse red; hover/selected turn warm yellow
+  const col = selected ? '#FFE94D' : hover ? '#FF8FA8' : '#FF2E63';
   return (
     <group position={[0, TOP, 0]}>
       <mesh geometry={pickRingGeo} position={[0, 0.03, 0]} renderOrder={2}>
@@ -103,6 +104,38 @@ function PickOverlay({ hover, selected }: { hover: boolean; selected: boolean })
         <meshBasicMaterial ref={fill} color={col} transparent depthWrite={false} toneMapped={false} />
       </mesh>
     </group>
+  );
+}
+
+const _dir = new THREE.Vector3();
+const rolledRingGeo = hexRingGeo(0.86, 0.97);
+const haloGeo = new THREE.RingGeometry(TOKEN_R + 0.015, TOKEN_R + 0.085, 40).rotateX(-Math.PI / 2);
+
+/** Gold rim on a tile that matches the roll: bright flash for ~600ms, then a calm breathing highlight. */
+function RolledRing() {
+  const ref = useRef<THREE.MeshBasicMaterial>(null);
+  const t = useRef(0);
+  useFrame((_, dt) => {
+    t.current += dt;
+    if (!ref.current) return;
+    const flash = Math.max(0, 1 - t.current / 0.6);
+    ref.current.opacity = 0.55 + 0.1 * Math.sin(uTime.value * 2.5) + 0.45 * flash;
+  });
+  return (
+    <mesh geometry={rolledRingGeo} position={[0, TOP + 0.03, 0]} renderOrder={2}>
+      <meshBasicMaterial ref={ref} color="#FFD23F" transparent depthWrite={false} toneMapped={false} />
+    </mesh>
+  );
+}
+function RollHalo() {
+  const ref = useRef<THREE.MeshBasicMaterial>(null);
+  useFrame(() => {
+    if (ref.current) ref.current.opacity = 0.75 + 0.2 * Math.sin(uTime.value * 2.5);
+  });
+  return (
+    <mesh geometry={haloGeo} position={[0, 0.045, 0]} renderOrder={2}>
+      <meshBasicMaterial ref={ref} color="#FFD23F" transparent depthWrite={false} toneMapped={false} />
+    </mesh>
   );
 }
 
@@ -122,16 +155,48 @@ function HackOverlay() {
 
 // ---------- tile ----------
 
-export const Tile = memo(function Tile({ hex, pickable, selected, onPick, hacked }: { hex: Hex; pickable: boolean; selected: boolean; onPick?: () => void; hacked: boolean }) {
-  // TEMP-DEV
-  if (/pickall/.test(location.search)) { pickable = hex.id % 3 === 0; selected = hex.id === 4; if (hex.id === 9) onPick = () => {}; }
+export const Tile = memo(function Tile({
+  hex,
+  pickable,
+  selected,
+  onPick,
+  hacked,
+  rolled = false,
+  dimmed = false,
+}: {
+  hex: Hex;
+  pickable: boolean;
+  selected: boolean;
+  onPick?: () => void;
+  hacked: boolean;
+  /** This tile's number matches the current quarter's roll: pulse once, then stay highlighted. */
+  rolled?: boolean;
+  /** A hex pick is active and this tile is not a valid target. */
+  dimmed?: boolean;
+}) {
   const [hover, setHover] = useState(false);
   const lift = useRef(0);
   const ref = useRef<THREE.Group>(null);
-  useFrame((_, dt) => {
-    const target = pickable ? (hover ? 0.16 : 0.07) : 0;
+  const token = useRef<THREE.Group>(null);
+  const rollT = useRef(-1);
+  useEffect(() => {
+    rollT.current = rolled ? 0 : -1;
+  }, [rolled]);
+  useFrame(({ camera }, dt) => {
+    // number disc: stays flat but turns with the camera so the number always reads upright
+    let pop = 0;
+    if (rollT.current >= 0 && rollT.current < 0.6) {
+      rollT.current += dt;
+      pop = Math.sin(Math.PI * Math.min(1, rollT.current / 0.25));
+    }
+    if (token.current) {
+      camera.getWorldDirection(_dir);
+      token.current.rotation.y = Math.atan2(-_dir.x, -_dir.z);
+      token.current.scale.setScalar(1 + 0.25 * pop);
+    }
+    const target = pickable ? (hover ? 0.16 : 0.07) : rolled ? 0.05 + 0.06 * pop : 0;
     if (Math.abs(target - lift.current) < 1e-4) return;
-    lift.current += (target - lift.current) * Math.min(1, dt * 10);
+    lift.current += (target - lift.current) * Math.min(1, dt * 12);
     if (ref.current) ref.current.position.y = lift.current;
   });
   const geo = tileGeometry(hex.sector, hex.id);
@@ -139,7 +204,7 @@ export const Tile = memo(function Tile({ hex, pickable, selected, onPick, hacked
   return (
     <group position={[hex.x, 0, hex.y]}>
       <group ref={ref}>
-        <mesh geometry={geo} material={hacked ? hackedTerrainMaterial : terrainMaterial} castShadow receiveShadow />
+        <mesh geometry={geo} material={hacked ? hackedTerrainMaterial : dimmed ? dimTerrainMaterial : terrainMaterial} castShadow receiveShadow />
         {interactive && (
           <mesh
             geometry={hitGeo}
@@ -164,13 +229,15 @@ export const Tile = memo(function Tile({ hex, pickable, selected, onPick, hacked
         )}
         {hex.sector !== 'saturated' && <sprite material={iconMat(hex.sector)} position={[ICON_POS[0], TOP + 0.24, ICON_POS[1]]} scale={[0.34, 0.34, 1]} />}
         {hex.demand != null && (
-          <group position={[0, TOP + 0.012, 0]}>
+          <group ref={token} position={[0, TOP + 0.012, 0]}>
+            {rolled && <RollHalo />}
             <mesh geometry={tokenRimGeo} material={tokenRimMat} castShadow />
             <mesh geometry={tokenFaceGeo} material={tokenFaceMat(hex.demand)} position={[0, TOKEN_H + 0.001, 0]} />
           </group>
         )}
         {(pickable || selected) && <PickOverlay hover={hover && pickable} selected={selected} />}
         {hacked && <HackOverlay />}
+        {rolled && !pickable && <RolledRing />}
       </group>
     </group>
   );

@@ -65,3 +65,40 @@ export const iconDataUrl = (r: SectorType) => `data:image/svg+xml;charset=utf-8,
 export function ResIcon({ r, size = 20, className }: { r: SectorType; size?: number; className?: string }) {
   return <img className={`res-icon ${className ?? ''}`} src={iconDataUrl(r)} width={size} height={size} alt="" draggable={false} />;
 }
+
+/** Small line icons for player-card stats (same ink style as the resource set). */
+export type StatKind = 'cards' | 'rd' | 'chain' | 'hacker';
+const STAT_PATH: Record<StatKind, JSX.Element> = {
+  cards: (
+    <>
+      <rect x="3" y="5" width="10" height="14" rx="2" fill="#fff" />
+      <rect x="9" y="3" width="10" height="14" rx="2" fill="#E4DAFF" />
+    </>
+  ),
+  rd: (
+    <>
+      <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3" fill="#E4DAFF" />
+      <path d="M7.5 15h9" />
+    </>
+  ),
+  chain: (
+    <>
+      <rect x="2.5" y="8" width="9" height="8" rx="4" fill="none" />
+      <rect x="12.5" y="8" width="9" height="8" rx="4" fill="none" />
+      <path d="M9 12h6" />
+    </>
+  ),
+  hacker: (
+    <>
+      <path d="M5 20v-6a7 7 0 0 1 14 0v6z" fill="#3a2f6b" />
+      <path d="M9 14l2 1.5M15 14l-2 1.5" stroke="#ff5f86" />
+    </>
+  ),
+};
+export function StatIcon({ k, size = 15 }: { k: StatKind; size?: number }) {
+  return (
+    <svg className="stat-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#1D1640" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {STAT_PATH[k]}
+    </svg>
+  );
+}

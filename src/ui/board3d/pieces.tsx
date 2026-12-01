@@ -69,7 +69,9 @@ function roofPrism(w: number, h: number, d: number) {
 
 // ---------- Funding: garage-startup house ----------
 
-const HOUSE_T = 0.022;
+const HOUSE_T = 0.026;
+/** Funding is drawn 1.3x its modelled size: chunky enough to read at phone size. */
+export const FUNDING_SCALE = 1.3;
 export const FUNDING = (() => {
   const body = box(0.34, 0.22, 0.3);
   const roof = roofPrism(0.44, 0.21, 0.36);
@@ -96,51 +98,47 @@ export const FUNDING = (() => {
 
 // ---------- Unicorn: HQ tower with a golden horn ----------
 
-const UNI_T = 0.024;
+const UNI_T = 0.03;
+// Footprint 0.6 x 0.54 (Funding is 0.44 x 0.39 after scaling); body 0.72 tall + a 0.5 horn = ~1.2,
+// about 2x Funding's height, with the horn ~40% of it.
 export const UNICORN = (() => {
-  const podium = box(0.52, 0.16, 0.46);
-  const tower = box(0.3, 0.56, 0.3);
-  const wing = box(0.2, 0.26, 0.26);
-  const crown = box(0.36, 0.06, 0.36);
-  const T: V3 = [-0.07, 0.16 + 0.28, -0.04];
-  const W: V3 = [0.15, 0.16 + 0.13, 0.06];
-  const C: V3 = [-0.07, 0.75, -0.04];
+  const podium = box(0.6, 0.16, 0.54);
+  const tower = box(0.32, 0.5, 0.32);
+  const wing = box(0.22, 0.26, 0.28);
+  const crown = box(0.38, 0.06, 0.38);
+  const T: V3 = [-0.08, 0.16 + 0.25, -0.05];
+  const W: V3 = [0.17, 0.16 + 0.13, 0.07];
+  const C: V3 = [-0.08, 0.69, -0.05];
   const colour = merge([
     part(podium, [0, 0.08, 0], 0.82),
     part(tower, T),
     part(wing, W, 0.92),
     part(crown, C, 0.7),
     // door on the podium front
-    part(box(0.12, 0.11, 0.01), [0.0, 0.055, 0.232], 0.3),
+    part(box(0.13, 0.11, 0.01), [0.0, 0.055, 0.272], 0.3),
   ]);
   const ink = merge([hull(podium, [0, 0.08, 0], UNI_T), hull(tower, T, UNI_T), hull(wing, W, UNI_T), hull(crown, C, UNI_T * 0.8)]);
   const lit: THREE.BufferGeometry[] = [];
   for (let r = 0; r < 4; r++) {
-    lit.push(part(box(0.2, 0.04, 0.01), [T[0], 0.27 + r * 0.11, T[2] + 0.152])); // tower front strips
-    lit.push(part(box(0.01, 0.04, 0.2), [T[0] + 0.152, 0.27 + r * 0.11, T[2]])); // tower side strips
+    lit.push(part(box(0.22, 0.04, 0.01), [T[0], 0.24 + r * 0.1, T[2] + 0.162])); // tower front strips
+    lit.push(part(box(0.01, 0.04, 0.22), [T[0] + 0.162, 0.24 + r * 0.1, T[2]])); // tower side strips
   }
-  lit.push(part(box(0.13, 0.05, 0.01), [W[0], W[1] + 0.03, W[2] + 0.132]));
+  lit.push(part(box(0.14, 0.05, 0.01), [W[0], W[1] + 0.03, W[2] + 0.142]));
   return { colour, ink, lit: merge(lit) };
 })();
 
-export const HORN_Y = 0.78;
+export const HORN_Y = 0.72;
+export const HORN_X = -0.08;
+export const HORN_Z = -0.05;
 export const hornGeom = (() => {
-  // a twisted low-poly horn: stacked, shrinking, rotated rings
-  const g = new THREE.ConeGeometry(0.075, 0.36, 7, 4);
-  const p = g.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i);
-    const a = (y + 0.18) * 7;
-    const x = p.getX(i);
-    const z = p.getZ(i);
-    p.setXYZ(i, x * Math.cos(a) - z * Math.sin(a), y, x * Math.sin(a) + z * Math.cos(a));
-  }
-  g.translate(0, 0.18, 0);
-  g.computeVertexNormals();
+  // a straight low-poly horn with a spiral feel from flat shading; base at y=0
+  const g = new THREE.ConeGeometry(0.1, 0.5, 6, 1);
+  g.translate(0, 0.25, 0);
   return g;
 })();
-const hornInk = hull(hornGeom, [0, 0, 0], 0.016);
-const hornRing = new THREE.TorusGeometry(0.085, 0.022, 6, 14).rotateX(Math.PI / 2);
+/** Horn leans toward the camera so its length reads from the board's high viewing angle. */
+export const HORN_TILT = 0.42;
+const hornInk = hull(hornGeom, [0, 0, 0], 0.022);
 
 // ---------- Feature: a thick rounded bar ----------
 
@@ -149,7 +147,7 @@ export const ROAD_R = 0.078;
 export const ROAD = (() => {
   const cap = new THREE.CapsuleGeometry(ROAD_R, ROAD_LEN - 2 * ROAD_R, 3, 8);
   const colour = merge([part(cap, [0, 0, 0], 1, [0, 0, Math.PI / 2], [1, 1, 0.92])]);
-  const inkCap = new THREE.CapsuleGeometry(ROAD_R + 0.024, ROAD_LEN - 2 * ROAD_R + 0.02, 3, 8);
+  const inkCap = new THREE.CapsuleGeometry(ROAD_R + 0.03, ROAD_LEN - 2 * ROAD_R + 0.02, 3, 8);
   inkCap.deleteAttribute('uv');
   inkCap.rotateZ(Math.PI / 2);
   // a light stripe on top so a road reads as "built" even at phone size
@@ -162,8 +160,7 @@ export const ROAD = (() => {
 const inkMat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
 const litMat = new THREE.MeshStandardMaterial({ color: '#FFE38A', emissive: '#FFC94D', emissiveIntensity: 0.9, roughness: 0.6, vertexColors: false });
 const stripeMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.55 });
-const hornMat = new THREE.MeshStandardMaterial({ color: '#FFD23F', emissive: '#FF9F1C', emissiveIntensity: 0.35, metalness: 0.35, roughness: 0.3, flatShading: true });
-const hornRingMat = new THREE.MeshStandardMaterial({ color: '#FF8CC6', emissive: '#FF5FA2', emissiveIntensity: 0.3, roughness: 0.4, flatShading: true });
+const hornMat = new THREE.MeshStandardMaterial({ color: '#FFD23F', emissive: '#FFB01C', emissiveIntensity: 0.75, metalness: 0.2, roughness: 0.35, flatShading: true });
 const seatMats = new Map<string, THREE.MeshStandardMaterial>();
 export function seatMaterial(color: string) {
   let m = seatMats.get(color);
@@ -247,7 +244,7 @@ export function DropIn({ children, position, arrival = 'drop', burstColor }: { c
 
 export function FundingPiece({ color }: { color: string }) {
   return (
-    <group rotation={[0, 0, 0]}>
+    <group scale={FUNDING_SCALE}>
       <mesh geometry={FUNDING.colour} material={seatMaterial(color)} castShadow />
       <mesh geometry={FUNDING.ink} material={inkMat} />
       <mesh geometry={FUNDING.lit} material={litMat} />
@@ -265,8 +262,7 @@ export function UnicornPiece({ color }: { color: string }) {
       <mesh geometry={UNICORN.colour} material={seatMaterial(color)} castShadow />
       <mesh geometry={UNICORN.ink} material={inkMat} />
       <mesh geometry={UNICORN.lit} material={litMat} />
-      <group position={[-0.07, HORN_Y, -0.04]}>
-        <mesh geometry={hornRing} material={hornRingMat} position={[0, 0.01, 0]} />
+      <group position={[HORN_X, HORN_Y, HORN_Z]} rotation={[HORN_TILT, 0, 0]}>
         <group ref={horn}>
           <mesh geometry={hornGeom} material={hornMat} castShadow />
           <mesh geometry={hornInk} material={inkMat} />
@@ -287,43 +283,84 @@ export function FeaturePiece({ color, len, angle }: { color: string; len: number
   );
 }
 
-// ---------- The Hack: hooded glitch figure in a corrupted red wire cube ----------
+// ---------- The Hack: hooded figure with a white glitch mask, red rim and RGB-split twitches ----------
 
-const HACK_DARK = new THREE.MeshStandardMaterial({ color: '#1C1538', roughness: 0.55, flatShading: true });
-const HACK_HOOD = new THREE.MeshStandardMaterial({ color: '#2A2050', roughness: 0.5, flatShading: true });
-const HACK_FACE = new THREE.MeshBasicMaterial({ color: '#05030F' });
-const HACK_EYE = new THREE.MeshBasicMaterial({ color: '#FF2E63', toneMapped: false });
+const HACK_DARK = new THREE.MeshStandardMaterial({ color: '#241A4A', roughness: 0.55, flatShading: true });
+const HACK_HOOD = new THREE.MeshStandardMaterial({ color: '#30245E', roughness: 0.5, flatShading: true });
 const HACK_RIM = new THREE.MeshBasicMaterial({ color: '#FF2E63', side: THREE.BackSide, toneMapped: false });
-const HACK_WIRE = new THREE.LineBasicMaterial({ color: '#FF2E63', toneMapped: false });
 const HACK_PIX = new THREE.MeshBasicMaterial({ color: '#FF2E63', toneMapped: false });
-const RED = new THREE.Color('#FF2E63');
-const CYAN = new THREE.Color('#00E5FF');
+const SPLIT_R = new THREE.MeshBasicMaterial({ color: '#FF2E63', transparent: true, opacity: 0.7, depthWrite: false, toneMapped: false });
+const SPLIT_C = new THREE.MeshBasicMaterial({ color: '#00E5FF', transparent: true, opacity: 0.7, depthWrite: false, toneMapped: false });
+const FLOOR_MAT = new THREE.MeshBasicMaterial({ color: '#FF2E63', transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
 
-const cloakGeom = new THREE.ConeGeometry(0.25, 0.52, 7, 1);
-const hoodGeom = new THREE.SphereGeometry(0.155, 9, 7);
-const faceGeom = new THREE.CircleGeometry(0.105, 12);
-const eyeGeom = new THREE.BoxGeometry(0.055, 0.026, 0.01);
-const cloakRim = hull(cloakGeom, [0, 0, 0], 0.025);
-const hoodRim = hull(hoodGeom, [0, 0, 0], 0.025);
-const wireGeom = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.62, 0.62, 0.62));
-const pixGeom = new THREE.BoxGeometry(0.06, 0.06, 0.06);
+/** A white "glitch mask": a skull-ish face with slanted red eyes and a broken scanline. Billboarded so it always reads. */
+let maskTex: THREE.Texture | null = null;
+function maskTexture() {
+  if (maskTex) return maskTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#FF2E63';
+  g.beginPath();
+  g.roundRect(14, 10, 100, 112, [44, 44, 30, 30]);
+  g.fill();
+  g.fillStyle = '#FFFFFF';
+  g.beginPath();
+  g.roundRect(22, 18, 84, 96, [38, 38, 24, 24]);
+  g.fill();
+  g.fillStyle = '#FF2E63';
+  // eyes
+  g.beginPath();
+  g.moveTo(32, 50);
+  g.lineTo(58, 60);
+  g.lineTo(54, 74);
+  g.lineTo(32, 66);
+  g.fill();
+  g.beginPath();
+  g.moveTo(96, 50);
+  g.lineTo(70, 60);
+  g.lineTo(74, 74);
+  g.lineTo(96, 66);
+  g.fill();
+  // teeth / scanline
+  g.fillStyle = '#1D1640';
+  for (let i = 0; i < 4; i++) g.fillRect(40 + i * 13, 90, 8, 12);
+  g.fillStyle = '#00E5FF';
+  g.fillRect(22, 80, 50, 4);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  maskTex = t;
+  return t;
+}
+let maskMat: THREE.SpriteMaterial | null = null;
+const getMaskMat = () => (maskMat ??= new THREE.SpriteMaterial({ map: maskTexture(), toneMapped: false }));
+
+const cloakGeom = new THREE.ConeGeometry(0.29, 0.62, 7, 1);
+const hoodGeom = new THREE.SphereGeometry(0.185, 9, 7);
+const cloakRim = hull(cloakGeom, [0, 0, 0], 0.035);
+const hoodRim = hull(hoodGeom, [0, 0, 0], 0.035);
+const pixGeom = new THREE.BoxGeometry(0.07, 0.07, 0.07);
+const floorRing = new THREE.RingGeometry(0.62, 0.7, 6, 1).rotateZ(Math.PI / 6).rotateX(-Math.PI / 2);
 
 const HOP_T = 0.5 * (REDUCED_MOTION ? 0.4 : 1);
 const HACK_Y = 0.02;
+const BEHIND = -0.5;
 
 /** Where the Hack stands on a tile: behind the number token so the blocked number stays readable. */
-const hackSpot = (hex: Hex, out: THREE.Vector3) => out.set(hex.x, 0.28 + HACK_Y, hex.y + (hex.demand == null ? 0 : -0.36));
+export const hackSpot = (hex: Hex, out: THREE.Vector3) => out.set(hex.x, 0.28 + HACK_Y, hex.y + (hex.demand == null ? 0 : BEHIND));
 
 export function TheHack({ hex }: { hex: Hex }) {
   const root = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
-  const wire = useRef<THREE.LineSegments>(null);
+  const split = useRef<THREE.Group>(null);
   const pix = useRef<THREE.Group>(null);
+  const ring = useRef<THREE.Mesh>(null);
   const from = useRef(new THREE.Vector3());
   const to = useRef(new THREE.Vector3());
   const cur = useRef<THREE.Vector3 | null>(null);
   const hopT = useRef(-1);
   const impact = useRef(0);
+  const ringIn = useRef(1);
 
   if (!cur.current) cur.current = hackSpot(hex, new THREE.Vector3());
 
@@ -332,6 +369,7 @@ export function TheHack({ hex }: { hex: Hex }) {
     if (cur.current!.distanceToSquared(target) < 1e-4) return;
     from.current.copy(cur.current!);
     hopT.current = 0;
+    ringIn.current = 0;
   }, [hex.x, hex.y, hex.demand]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useFrame(({ clock }, rawDt) => {
@@ -349,7 +387,7 @@ export function TheHack({ hex }: { hex: Hex }) {
       const k = clamp01(hopT.current / HOP_T);
       c.lerpVectors(from.current, to.current, k);
       const d = Math.hypot(to.current.x - from.current.x, to.current.z - from.current.z);
-      lift = 4 * (0.7 + d * 0.22) * k * (1 - k);
+      lift = 4 * (0.6 + d * 0.2) * k * (1 - k);
       b.rotation.y = k * Math.PI * 2;
       sy = 1 + 0.25 * Math.sin(k * Math.PI);
       sxz = 1 - 0.12 * Math.sin(k * Math.PI);
@@ -363,44 +401,52 @@ export function TheHack({ hex }: { hex: Hex }) {
     if (impact.current > 0) {
       impact.current = Math.max(0, impact.current - dt / (0.32 * MOTION));
       const w = dampedWave(1 - impact.current, 2);
-      sy *= 1 - 0.32 * w;
-      sxz *= 1 + 0.22 * w;
+      sy *= 1 - 0.3 * w;
+      sxz *= 1 + 0.2 * w;
     }
-    // idle: slow hover, rare glitch twitches (stronger right after landing)
+    // idle: slow hover, rare glitch twitches (constant right after landing)
     const hover = REDUCED_MOTION ? 0 : 0.03 + Math.sin(time * 2.2) * 0.03;
-    const glitchP = impact.current > 0 ? 0.5 : 0.035;
-    const glitch = !REDUCED_MOTION && Math.random() < glitchP;
-    r.position.set(c.x + (glitch ? (Math.random() - 0.5) * 0.09 : 0), c.y + lift + hover, c.z);
-    b.scale.set(sxz * (glitch ? 1.12 : 1), sy, sxz);
-    if (wire.current) {
-      wire.current.rotation.y = time * 0.6;
-      wire.current.rotation.x = Math.sin(time * 0.7) * 0.25;
-      wire.current.position.x = glitch ? (Math.random() - 0.5) * 0.12 : 0;
-      HACK_WIRE.color.copy(glitch ? CYAN : RED);
+    const glitch = !REDUCED_MOTION && hopT.current < 0 && (impact.current > 0.4 || Math.random() < 0.03);
+    r.position.set(c.x + (glitch ? (Math.random() - 0.5) * 0.06 : 0), c.y + lift + hover, c.z);
+    b.scale.set(sxz, sy, sxz);
+    if (split.current) {
+      split.current.visible = glitch;
+      if (glitch) split.current.scale.set(sxz, sy, sxz);
     }
     if (pix.current) pix.current.rotation.y = -time * 1.4;
+    // floor ring: sits on the blocked tile, grows in after a landing, breathes softly
+    if (ring.current) {
+      if (hopT.current < 0 && ringIn.current < 1) ringIn.current = Math.min(1, ringIn.current + dt / (0.3 * MOTION));
+      const show = hopT.current < 0;
+      ring.current.visible = show;
+      ring.current.position.set(hex.x, 0.3, hex.y);
+      ring.current.scale.setScalar(0.6 + 0.4 * ringIn.current);
+      FLOOR_MAT.opacity = (REDUCED_MOTION ? 0.8 : 0.65 + 0.25 * Math.sin(time * 3)) * ringIn.current;
+    }
   });
 
   return (
-    <group ref={root} position={cur.current.toArray()}>
-      <group ref={body}>
-        <mesh geometry={cloakGeom} material={HACK_DARK} position={[0, 0.26, 0]} castShadow />
-        <mesh geometry={cloakRim} material={HACK_RIM} position={[0, 0.26, 0]} />
-        <mesh geometry={hoodGeom} material={HACK_HOOD} position={[0, 0.54, -0.01]} castShadow />
-        <mesh geometry={hoodRim} material={HACK_RIM} position={[0, 0.54, -0.01]} />
-        {/* the face tips up towards the camera so the red eyes read from above */}
-        <group position={[0, 0.56, 0.085]} rotation={[-0.75, 0, 0]}>
-          <mesh geometry={faceGeom} material={HACK_FACE} position={[0, 0, 0.012]} />
-          <mesh geometry={eyeGeom} material={HACK_EYE} position={[-0.042, 0.012, 0.02]} rotation={[0, 0, -0.2]} />
-          <mesh geometry={eyeGeom} material={HACK_EYE} position={[0.042, 0.012, 0.02]} rotation={[0, 0, 0.2]} />
+    <>
+      <mesh ref={ring} geometry={floorRing} material={FLOOR_MAT} renderOrder={2} />
+      <group ref={root} position={cur.current.toArray()}>
+        <group ref={body}>
+          <mesh geometry={cloakGeom} material={HACK_DARK} position={[0, 0.31, 0]} castShadow />
+          <mesh geometry={cloakRim} material={HACK_RIM} position={[0, 0.31, 0]} />
+          <mesh geometry={hoodGeom} material={HACK_HOOD} position={[0, 0.64, -0.01]} castShadow />
+          <mesh geometry={hoodRim} material={HACK_RIM} position={[0, 0.64, -0.01]} />
+          <sprite material={getMaskMat()} position={[0, 0.64, 0.17]} scale={[0.27, 0.27, 1]} />
+        </group>
+        {/* RGB split ghosts, only on glitch frames */}
+        <group ref={split} visible={false}>
+          <mesh geometry={cloakGeom} material={SPLIT_R} position={[-0.07, 0.31, 0]} />
+          <mesh geometry={hoodGeom} material={SPLIT_C} position={[0.07, 0.66, -0.01]} />
+        </group>
+        <group ref={pix} position={[0, 0.36, 0]}>
+          <mesh geometry={pixGeom} material={HACK_PIX} position={[0.42, 0.14, 0]} />
+          <mesh geometry={pixGeom} material={HACK_PIX} position={[-0.32, 0.34, 0.22]} scale={0.7} />
+          <mesh geometry={pixGeom} material={HACK_PIX} position={[-0.12, -0.05, -0.4]} scale={0.85} />
         </group>
       </group>
-      <lineSegments ref={wire} geometry={wireGeom} material={HACK_WIRE} position={[0, 0.36, 0]} />
-      <group ref={pix} position={[0, 0.3, 0]}>
-        <mesh geometry={pixGeom} material={HACK_PIX} position={[0.4, 0.12, 0]} />
-        <mesh geometry={pixGeom} material={HACK_PIX} position={[-0.3, 0.32, 0.22]} scale={0.7} />
-        <mesh geometry={pixGeom} material={HACK_PIX} position={[-0.12, -0.05, -0.38]} scale={0.85} />
-      </group>
-    </group>
+    </>
   );
 }

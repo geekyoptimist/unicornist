@@ -376,6 +376,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (!G.board.edges[eid] || !featureEdgeLegal(G, playerID, eid, G.setupLastVertex)) return INVALID_MOVE;
       G.features[eid] = playerID;
       G.players[playerID].piecesLeft.feature -= 1;
+      log(G, playerID, `${nameOf(G, playerID)} ships a Feature.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
       G.setupIndex += 1;
       G.setupLastVertex = null;

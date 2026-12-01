@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { INK } from '../theme';
 import { TOP } from './common';
 import { REDUCED_MOTION } from './motion';
-import { FUNDING, HORN_Y, ROAD, ROAD_LEN, ROAD_R, UNICORN, hornGeom } from './pieces';
+import { FUNDING, FUNDING_SCALE, HORN_TILT, HORN_X, HORN_Y, HORN_Z, ROAD, ROAD_LEN, ROAD_R, UNICORN, hornGeom } from './pieces';
 
 // Build targets. Calm by default (a soft breathing ring in the builder's colour, all in sync),
 // obvious on hover (a ghost of the piece you'd build), and with big invisible hit areas for fingers.
@@ -15,8 +15,8 @@ const discGeom = new THREE.CircleGeometry(0.12, 28).rotateX(-Math.PI / 2);
 const ringGeom = new THREE.RingGeometry(0.12, 0.185, 32).rotateX(-Math.PI / 2);
 const inkRingGeom = new THREE.RingGeometry(0.185, 0.215, 32).rotateX(-Math.PI / 2);
 const haloGeom = new THREE.RingGeometry(0.88, 1, 32).rotateX(-Math.PI / 2);
-const baseRingGeom = new THREE.RingGeometry(0.27, 0.34, 36).rotateX(-Math.PI / 2);
-const baseInkGeom = new THREE.RingGeometry(0.34, 0.37, 36).rotateX(-Math.PI / 2);
+const baseRingGeom = new THREE.RingGeometry(0.34, 0.41, 36).rotateX(-Math.PI / 2);
+const baseInkGeom = new THREE.RingGeometry(0.41, 0.435, 36).rotateX(-Math.PI / 2);
 const vHitGeom = new THREE.CylinderGeometry(0.4, 0.4, 0.7, 10);
 const eHitGeom = new THREE.BoxGeometry(0.62, 0.45, 0.4);
 const roadOutline = new THREE.CapsuleGeometry(ROAD_R + 0.03, ROAD_LEN - 2 * ROAD_R + 0.03, 3, 8).rotateZ(Math.PI / 2);
@@ -24,8 +24,8 @@ const roadOutline = new THREE.CapsuleGeometry(ROAD_R + 0.03, ROAD_LEN - 2 * ROAD
 // ---------- shared materials (one set per builder colour, pulsed once per frame) ----------
 
 const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-const whiteMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.92, depthWrite: false });
-const inkMat = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.55, depthWrite: false });
+const whiteMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.6, depthWrite: false });
+const inkMat = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.4, depthWrite: false });
 const hoverMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', depthWrite: false, transparent: true, opacity: 1 });
 const hoverOutlineMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', side: THREE.BackSide, depthWrite: false });
 const outlineMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', side: THREE.BackSide, transparent: true, opacity: 0.85, depthWrite: false });
@@ -41,10 +41,10 @@ function matsFor(color: string): MarkerMats {
   let s = sets.get(color);
   if (!s) {
     s = {
-      ring: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }),
+      ring: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false }),
       halo: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false }),
       ghost: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.45, depthWrite: false }),
-      ghostHover: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.8, depthWrite: false, emissive: color, emissiveIntensity: 0.25 }),
+      ghostHover: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.6, depthWrite: false, emissive: color, emissiveIntensity: 0.25 }),
     };
     sets.set(color, s);
   }
@@ -105,7 +105,7 @@ export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF' }: { x: num
     pulse(clock.elapsedTime);
     if (halo.current) halo.current.scale.setScalar(upgrade ? haloScale() * 1.6 + 0.05 : haloScale());
     if (breathe.current) breathe.current.scale.setScalar(hover ? 1.15 : 1 + 0.06 * Math.sin(phase * Math.PI * 2));
-    if (bob.current) bob.current.position.y = HORN_Y + 0.12 + (REDUCED_MOTION ? 0 : Math.sin(clock.elapsedTime * 2.4) * 0.05);
+    if (bob.current) bob.current.position.y = 0.75 + (REDUCED_MOTION ? 0 : Math.sin(clock.elapsedTime * 2.4) * 0.05);
   });
 
   if (upgrade) {
@@ -120,9 +120,10 @@ export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF' }: { x: num
         {hover ? (
           <group scale={1.04}>
             <mesh geometry={UNICORN.colour} material={m.ghostHover} renderOrder={5} />
+            <mesh geometry={hornGeom} material={hoverMat} position={[HORN_X, HORN_Y, HORN_Z]} rotation={[HORN_TILT, 0, 0]} renderOrder={5} />
           </group>
         ) : (
-          <group ref={bob} position={[-0.07, HORN_Y + 0.12, -0.04]} scale={0.9}>
+          <group ref={bob} position={[HORN_X, 0.75, HORN_Z]} scale={0.8}>
             <mesh geometry={hornGeom} material={hoverMat} renderOrder={5} />
           </group>
         )}
@@ -135,12 +136,12 @@ export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF' }: { x: num
     <group position={[x, TOP, z]} {...handlers} onClick={pickHandler(onPick)}>
       {/* sits just above road height so it never hides under a Feature */}
       <group position={[0, 0.19, 0]} ref={breathe}>
-        {!hover && <mesh geometry={discGeom} material={whiteMat} renderOrder={4} />}
+        <mesh geometry={discGeom} material={hover ? m.ring : whiteMat} renderOrder={4} />
         <mesh geometry={ringGeom} material={hover ? hoverMat : m.ring} renderOrder={4} />
         <mesh geometry={inkRingGeom} material={inkMat} renderOrder={4} />
       </group>
       <mesh ref={halo} geometry={haloGeom} material={m.halo} position={[0, 0.185, 0]} renderOrder={3} />
-      {hover && <mesh geometry={FUNDING.colour} material={m.ghostHover} renderOrder={5} />}
+      {hover && <mesh geometry={FUNDING.colour} material={m.ghostHover} scale={FUNDING_SCALE} renderOrder={5} />}
       <mesh geometry={vHitGeom} material={hitMat} position={[0, 0.25, 0]} />
     </group>
   );

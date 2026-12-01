@@ -14,7 +14,8 @@ export const uTime = { value: 0 };
  * Vertex-coloured flat-shaded material with a tiny animation hook:
  * aAnim = (phase, hop amplitude, glow strength). Hacked variant desaturates and glitches.
  */
-function makeTerrainMaterial(hacked: boolean) {
+function makeTerrainMaterial(mode: 'normal' | 'hacked' | 'dim') {
+  const hacked = mode === 'hacked';
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.84, metalness: 0 });
   m.onBeforeCompile = (s) => {
     s.uniforms.uTime = uTime;
@@ -34,6 +35,9 @@ function makeTerrainMaterial(hacked: boolean) {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying float vGlow;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vGlow;');
+    if (mode === 'dim') {
+      s.fragmentShader = s.fragmentShader.replace('#include <dithering_fragment>', 'gl_FragColor.rgb *= 0.55;\n#include <dithering_fragment>');
+    }
     if (hacked) {
       s.fragmentShader = s.fragmentShader.replace(
         '#include <dithering_fragment>',
@@ -50,11 +54,13 @@ function makeTerrainMaterial(hacked: boolean) {
       );
     }
   };
-  m.customProgramCacheKey = () => (hacked ? 'unicornist-terrain-hacked' : 'unicornist-terrain');
+  m.customProgramCacheKey = () => `unicornist-terrain-${mode}`;
   return m;
 }
-export const terrainMaterial = makeTerrainMaterial(false);
-export const hackedTerrainMaterial = makeTerrainMaterial(true);
+export const terrainMaterial = makeTerrainMaterial('normal');
+export const hackedTerrainMaterial = makeTerrainMaterial('hacked');
+/** Tiles that are not a valid target while a hex pick is active. */
+export const dimTerrainMaterial = makeTerrainMaterial('dim');
 
 // ---------- geometry builder ----------
 
@@ -560,6 +566,12 @@ export function tileGeometry(sector: SectorType, id: number) {
       break;
   }
   const g = b.build();
+  // a new game deals sectors anew; drop the oldest layouts so GPU buffers don't pile up across games
+  if (tileCache.size >= 40) {
+    const [oldKey, old] = tileCache.entries().next().value as [string, THREE.BufferGeometry];
+    tileCache.delete(oldKey);
+    old.dispose();
+  }
   tileCache.set(key, g);
   return g;
 }

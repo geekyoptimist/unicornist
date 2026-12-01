@@ -215,21 +215,7 @@ export function iconTexture(r: SectorType): THREE.Texture {
 }
 
 /** A mesh with a thin ink outline (an inverted hull), so pieces read on every tile colour. */
-export function Inked({
-  children,
-  color,
-  position,
-  rotation,
-  k = 1.14,
-  roughness = 0.4,
-}: {
-  children: React.ReactElement;
-  color: string;
-  position?: [number, number, number];
-  rotation?: [number, number, number];
-  k?: number;
-  roughness?: number;
-}) {
+export function Inked({ children, color, position, rotation, k = 1.14, roughness = 0.4 }: { children: React.ReactElement; color: string; position?: [number, number, number]; rotation?: [number, number, number]; k?: number; roughness?: number }) {
   return (
     <group position={position} rotation={rotation}>
       <mesh castShadow>

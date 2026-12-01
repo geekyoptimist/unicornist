@@ -15,8 +15,15 @@ import {
   valuation,
   vertexFree,
 } from '../game/rules';
-import { COSTS, G, Hand, OFFER_WINDOW_MS, PMF_MIN, RESOURCES, Resource, emptyHand, handSize } from '../game/types';
+import { COSTS, G, Hand, PMF_MIN, RESOURCES, Resource, emptyHand, handSize } from '../game/types';
 import { PERSONA_BY_ID, Persona } from './founders';
+
+/**
+ * How long a bot keeps its own term sheet open for a human to answer. Shorter than the engine's
+ * OFFER_WINDOW_MS on purpose: a bot's sheet must never hold the table up for long. The UI's countdown
+ * bar uses this value too. Only the bot's first sheet of a quarter waits for humans at all.
+ */
+export const HUMAN_OFFER_WINDOW_MS = 6000;
 
 export interface BotAction {
   move: string;
@@ -400,12 +407,17 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
           return { move: 'acceptOffer', args: [c.id] };
         }
       }
-      const everyone = G.order.filter((p) => p !== pid).every((p) => o.responses[p]);
       mem.waitSteps += 1;
       if (!mem.waitStart) mem.waitStart = Date.now();
-      // Give humans the full answer window (the UI shows them a countdown); bots answer within a few steps.
-      const humanPending = G.order.some((p) => p !== pid && !o.responses[p] && !G.players[p].isBot);
-      if (!everyone && (mem.waitSteps < 4 || (humanPending && Date.now() - mem.waitStart < OFFER_WINDOW_MS))) return null;
+      // Who can still answer: a rival who visibly holds fewer cards than we ask for can't pay, so don't wait on them.
+      const wantN = handSize(o.want);
+      const canAnswer = (p: string) => p !== pid && !o.responses[p] && (G.players[p].handCount ?? handSize(G.players[p].hand)) >= wantN;
+      const open = G.order.filter(canAnswer);
+      const botsPending = open.some((p) => G.players[p].isBot);
+      // Humans get a short window (the UI shows a countdown), and only for the first sheet of the quarter;
+      // bots answer within a few steps. Close as soon as everyone who could answer has.
+      const humanPending = mem.offersSent <= 1 && open.some((p) => !G.players[p].isBot);
+      if (open.length && ((botsPending && mem.waitSteps < 4) || (humanPending && Date.now() - mem.waitStart < HUMAN_OFFER_WINDOW_MS))) return null;
       mem.waitingOffer = null;
       return { move: 'cancelOffer', args: [o.id] };
     }

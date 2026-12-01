@@ -5,7 +5,7 @@ import type { Resource } from '../../game/types';
 import { INK } from '../theme';
 import { iconDataUrl } from '../icons';
 import { TOP } from './common';
-import { MOTION, REDUCED_MOTION, clamp01, easeOutBack, easeOutCubic } from './motion';
+import { REDUCED_MOTION, clamp01, easeOutBack, easeOutCubic } from './motion';
 
 export interface Floater {
   key: string;
@@ -16,8 +16,8 @@ export interface Floater {
   delay: number;
   /** Seat colour of the player who earns it: the chip's ring. */
   color?: string;
-  /** Hex centre to flash a pulse on (only set on the first chip of each producing tile). */
-  pulse?: { x: number; z: number };
+  /** Who earns it: sent with the `uni:income` event when the chip finishes. */
+  pid?: string;
 }
 
 // ---------- chip texture: resource icon on a white disc ringed in the earner's colour ----------
@@ -59,23 +59,17 @@ function chipTexture(res: Resource, color: string): THREE.Texture {
   return tex;
 }
 
-// ---------- tile pulse ----------
+const RISE_T = 0.65 * (REDUCED_MOTION ? 0.6 : 1);
+const RISE = REDUCED_MOTION ? 0.4 : 0.95;
+const SIZE = 0.68;
 
-const pulseGeom = new THREE.RingGeometry(0.78, 0.98, 6, 1);
-pulseGeom.rotateZ(Math.PI / 6);
-pulseGeom.rotateX(-Math.PI / 2);
-
-const RISE_T = 0.8 * (REDUCED_MOTION ? 0.6 : 1);
-const PULSE_T = 0.5 * MOTION;
-const RISE = REDUCED_MOTION ? 0.45 : 1.05;
-const SIZE = 0.5;
-
-/** A resource chip that pops out of the producing tile and rises (~800ms), with a soft tile pulse. */
+/**
+ * A resource chip that pops out of the producing tile and rises (~650ms). When it finishes it fires
+ * `window` CustomEvent 'uni:income' {res, n, playerId} so the HUD can bump the matching hand cell.
+ */
 export function FloaterSprite({ f, onDone }: { f: Floater; onDone: () => void }) {
   const ref = useRef<THREE.Sprite>(null);
   const mat = useRef<THREE.SpriteMaterial>(null);
-  const ring = useRef<THREE.Mesh>(null);
-  const ringMat = useRef<THREE.MeshBasicMaterial>(null);
   const t = useRef(-f.delay);
   const done = useRef(false);
   useFrame((_, rawDt) => {
@@ -83,38 +77,26 @@ export function FloaterSprite({ f, onDone }: { f: Floater; onDone: () => void })
     const s = ref.current;
     if (!s || !mat.current || done.current) return;
     const tt = t.current;
-    if (ring.current && ringMat.current) {
-      const k = clamp01(tt / PULSE_T);
-      ring.current.visible = tt >= 0 && k < 1;
-      ring.current.scale.setScalar(0.82 + 0.2 * easeOutCubic(k));
-      ringMat.current.opacity = 0.75 * (1 - k);
-    }
     if (tt < 0) {
       s.visible = false;
       return;
     }
     s.visible = true;
     const k = clamp01(tt / RISE_T);
-    const pop = easeOutBack(clamp01(tt / 0.16), 2.2);
-    const sc = SIZE * pop * (1 - 0.15 * k);
+    const pop = easeOutBack(clamp01(tt / 0.14), 2.2);
+    const sc = SIZE * pop * (1 - 0.12 * k);
     s.scale.set(sc, sc, sc);
-    s.position.set(f.x, TOP + 0.42 + RISE * easeOutCubic(k), f.z);
-    mat.current.opacity = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
-    if (k >= 1 && tt >= PULSE_T) {
+    s.position.set(f.x, TOP + 0.45 + RISE * easeOutCubic(k), f.z);
+    mat.current.opacity = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
+    if (k >= 1) {
       done.current = true;
+      window.dispatchEvent(new CustomEvent('uni:income', { detail: { res: f.res, n: f.n, playerId: f.pid } }));
       onDone();
     }
   });
   return (
-    <>
-      <sprite ref={ref} position={[f.x, TOP + 0.42, f.z]} visible={false} renderOrder={10}>
-        <spriteMaterial ref={mat} map={chipTexture(f.res, f.color || '#FFFFFF')} transparent depthTest={false} depthWrite={false} />
-      </sprite>
-      {f.pulse && (
-        <mesh ref={ring} geometry={pulseGeom} position={[f.pulse.x, TOP + 0.03, f.pulse.z]} renderOrder={2}>
-          <meshBasicMaterial ref={ringMat} color="#FFFBE6" transparent opacity={0} depthWrite={false} toneMapped={false} />
-        </mesh>
-      )}
-    </>
+    <sprite ref={ref} position={[f.x, TOP + 0.45, f.z]} visible={false} renderOrder={10}>
+      <spriteMaterial ref={mat} map={chipTexture(f.res, f.color || '#FFFFFF')} transparent depthTest={false} depthWrite={false} />
+    </sprite>
   );
 }

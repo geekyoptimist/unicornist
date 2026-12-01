@@ -1,11 +1,12 @@
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FxEvent, G } from '../game/types';
 import { PLAYER_COLORS } from './theme';
 import { TOP } from './board3d/common';
 import { Tile } from './board3d/tiles';
-import { type Arrival, DropIn, FeaturePiece, FundingPiece, TheHack, UnicornPiece } from './board3d/pieces';
+import { Plane, Raycaster, Vector2, Vector3 } from 'three';
+import { type Arrival, hackSpot, DropIn, FeaturePiece, FundingPiece, TheHack, UnicornPiece } from './board3d/pieces';
 import { Effects, spawnEffect } from './board3d/effects';
 import { EdgeMarker, VertexMarker } from './board3d/markers';
 import { Floater, FloaterSprite } from './board3d/floaters';
@@ -17,23 +18,152 @@ export type Pick =
   | { kind: 'edge'; ids: number[]; onPick: (id: number) => void }
   | { kind: 'hex'; ids: number[]; onPick: (id: number) => void; selected?: number[] };
 
-function CameraRig() {
-  const { camera, size } = useThree();
+export interface BoardInset {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+const VIEW_DIR = new Vector3(0, 0.88, 0.48).normalize();
+
+/**
+ * Frames the board inside the part of the screen the HUD leaves free (`inset`, in CSS px).
+ * The camera keeps one fixed angle; its distance is solved so the whole island (with harbours) fits the
+ * safe rectangle, and a view offset moves the board's centre to that rectangle's centre.
+ * `recenterKey` changes ease the view back to this framing; `onHexClick` reports plain clicks (not drags)
+ * on any tile, so the HUD can explain why a tile isn't a legal target.
+ */
+function CameraRig({ G, inset, recenterKey, onHexClick }: { G: G; inset?: BoardInset; recenterKey?: number; onHexClick?: (hexId: number) => void }) {
+  const { camera, size, gl } = useThree();
   const controls = useThree((s) => s.controls) as any;
+  const fitPos = useRef(new Vector3(0, 12, 6.5));
+  const anim = useRef<{ from: Vector3; t: number } | null>(null);
+  const { board } = G;
+  // Island radius: furthest vertex plus room for the harbour piers and labels.
+  const radius = useMemo(() => {
+    let r = 0;
+    for (const v of board.vertices) r = Math.max(r, Math.hypot(v.x, v.y));
+    return r + 0.75;
+  }, [board]);
+  const ins = inset || { top: 0, right: 0, bottom: 0, left: 0 };
+  const key = `${size.width}x${size.height}:${ins.top},${ins.right},${ins.bottom},${ins.left}:${radius.toFixed(2)}`;
+
   useEffect(() => {
-    const aspect = size.width / size.height;
-    const portrait = aspect < 0.8;
-    const dist = portrait ? 12.8 / Math.max(aspect, 0.42) : aspect < 1.2 ? 15 : 13.6;
-    // On phones the dock covers the lower part of the screen, so aim below the centre to lift the board up.
-    const tz = portrait ? 2.6 : 0.6;
-    camera.position.set(0, dist * 0.88, dist * 0.48 + tz);
-    camera.lookAt(0, 0, tz);
-    camera.updateProjectionMatrix();
-    if (controls?.target) {
-      controls.target.set(0, 0, tz);
-      controls.update();
+    const cam = camera as any;
+    const W = size.width;
+    const H = size.height;
+    if (!W || !H) return;
+    const safeW = Math.max(120, W - ins.left - ins.right);
+    const safeH = Math.max(120, H - ins.top - ins.bottom);
+    cam.clearViewOffset?.();
+    // Sample the island's rim (plus a little height for pieces) and measure its on-screen box at distance d.
+    const pts: Vector3[] = [];
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      pts.push(new Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius), new Vector3(Math.cos(a) * (radius - 0.9), 0.6, Math.sin(a) * (radius - 0.9)));
     }
-  }, [size.width, size.height, camera, controls]);
+    const tmp = new Vector3();
+    const measure = (d: number) => {
+      camera.position.copy(VIEW_DIR).multiplyScalar(d);
+      camera.lookAt(0, 0, 0);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of pts) {
+        tmp.copy(p).project(camera);
+        const x = ((tmp.x + 1) / 2) * W;
+        const y = ((1 - tmp.y) / 2) * H;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return { w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+    };
+    let lo = 4, hi = 80;
+    for (let i = 0; i < 28; i++) {
+      const mid = (lo + hi) / 2;
+      const m = measure(mid);
+      if (m.w <= safeW * 0.97 && m.h <= safeH * 0.97) hi = mid;
+      else lo = mid;
+    }
+    const d = hi;
+    const m = measure(d);
+    // Shift the projection so the island's box is centred in the safe rectangle.
+    const sx = ins.left + safeW / 2 - m.cx;
+    const sy = ins.top + safeH / 2 - m.cy;
+    if (Math.abs(sx) > 0.5 || Math.abs(sy) > 0.5) cam.setViewOffset?.(W, H, -sx, -sy, W, H);
+    camera.updateProjectionMatrix();
+    fitPos.current.copy(camera.position);
+    anim.current = null;
+    if (controls) {
+      controls.target?.set(0, 0, 0);
+      controls.minDistance = d / 1.4;
+      controls.maxDistance = d / 0.85;
+      controls.update?.();
+    }
+  }, [key, camera, controls]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Recenter: ease back to the fitted view in 400 ms.
+  const firstKey = useRef(recenterKey);
+  useEffect(() => {
+    if (recenterKey === firstKey.current) return;
+    anim.current = { from: camera.position.clone(), t: 0 };
+  }, [recenterKey, camera]);
+  useFrame((_, dt) => {
+    const a = anim.current;
+    if (!a) return;
+    a.t = Math.min(1, a.t + dt / 0.4);
+    const k = 1 - Math.pow(1 - a.t, 3);
+    camera.position.lerpVectors(a.from, fitPos.current, k);
+    camera.lookAt(0, 0, 0);
+    if (controls?.target) {
+      controls.target.lerp(new Vector3(0, 0, 0), k);
+      controls.update?.();
+    }
+    if (a.t >= 1) anim.current = null;
+  });
+
+  // Plain clicks on the board (moved under 6 px) -> the tile under the pointer.
+  const cb = useRef(onHexClick);
+  cb.current = onHexClick;
+  useEffect(() => {
+    const el = gl.domElement;
+    let down: { x: number; y: number } | null = null;
+    const spacing = (() => {
+      const hs = board.hexes;
+      let s = Infinity;
+      for (let i = 1; i < hs.length; i++) s = Math.min(s, Math.hypot(hs[i].x - hs[0].x, hs[i].y - hs[0].y));
+      return Number.isFinite(s) ? s : 1.7;
+    })();
+    const onDown = (e: PointerEvent) => {
+      down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!down || !cb.current) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      down = null;
+      if (moved > 6) return;
+      const r = el.getBoundingClientRect();
+      const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      const ray = new Raycaster();
+      ray.setFromCamera(ndc, camera);
+      const hit = new Vector3();
+      if (!ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -TOP), hit)) return;
+      let best = -1;
+      let bd = Infinity;
+      for (const h of board.hexes) {
+        const dd = Math.hypot(h.x - hit.x, h.y - hit.z);
+        if (dd < bd) [best, bd] = [h.id, dd];
+      }
+      if (best >= 0 && bd < spacing * 0.55) cb.current(best);
+    };
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointerup', onUp);
+    return () => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', onUp);
+    };
+  }, [gl, camera, board]);
   return null;
 }
 
@@ -72,9 +202,17 @@ export interface Board3DProps {
   pick: Pick | null;
   fx: FxEvent[];
   autoRotate?: boolean;
+  /** Screen space the HUD covers (CSS px); the board is framed in what is left. */
+  inset?: BoardInset;
+  /** Change it to ease the camera back to the default framing. */
+  recenterKey?: number;
+  /** A plain click on a tile (legal target or not). */
+  onHexClick?: (hexId: number) => void;
+  /** Let the player orbit the board (off by default: the board stays put). */
+  rotate?: boolean;
 }
 
-export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
+export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClick, rotate = false }: Board3DProps) {
   const { board } = G;
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const seenFx = useRef<number>(-1);
@@ -92,11 +230,15 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
       if (e.type === 'steal') {
         // a glitch where the Hack stands, after its hop has landed
         const hx = board.hexes[G.hack];
-        if (hx) window.setTimeout(() => spawnEffect('glitch', hx.x, TOP, hx.y + (hx.demand == null ? 0 : -0.36)), 560);
+        if (hx) {
+          const at = hackSpot(hx, new Vector3());
+          window.setTimeout(() => spawnEffect('glitch', at.x, TOP, at.z), 560);
+        }
         continue;
       }
       if (e.type !== 'revenue') continue;
       // One row of chips per producing tile (all earners side by side), tiles staggered one after another.
+      // (The rolled-number tile glow belongs to tiles.tsx.)
       const hits: any[] = e.data?.hits || [];
       const perHex = new Map<number, number>();
       for (const h of hits) perHex.set(h.hex, (perHex.get(h.hex) || 0) + h.n);
@@ -117,9 +259,9 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
             z: hex.y + 0.12,
             res: h.res,
             n: 1,
-            delay: hi * 0.12 + j * 0.06,
+            delay: hi * 0.1 + j * 0.08,
             color,
-            pulse: j === 0 ? { x: hex.x, z: hex.y } : undefined,
+            pid: h.pid,
           });
         }
       });
@@ -165,7 +307,7 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
     <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true }}>
       <color attach="background" args={['#E4DAFF']} />
       <fog attach="fog" args={['#E4DAFF', 32, 60]} />
-      <CameraRig />
+      <CameraRig G={G} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} />
       <hemisphereLight args={['#FFF1DE', '#8E7CF0', 0.9]} />
       <ambientLight intensity={0.18} />
       {/* warm key (the only shadow caster) + cool fill from the opposite side */}
@@ -196,6 +338,8 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
           pickable={!!hexPick && hexPick.ids.includes(h.id)}
           selected={!!hexPick?.selected?.includes(h.id)}
           onPick={hexPick ? () => hexPick.onPick(h.id) : undefined}
+          rolled={!!G.dice && h.demand === G.dice[0] + G.dice[1] && G.hack !== h.id}
+          dimmed={!!hexPick && !hexPick.ids.includes(h.id)}
         />
       ))}
       <Harbors board={board} />
@@ -232,10 +376,9 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
       ))}
       <OrbitControls
         enablePan={false}
+        enableRotate={rotate}
         minPolarAngle={0.25}
         maxPolarAngle={1.05}
-        minDistance={7}
-        maxDistance={40}
         enableDamping
         dampingFactor={0.12}
         autoRotate={autoRotate}
