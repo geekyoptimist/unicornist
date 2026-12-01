@@ -65,7 +65,17 @@ export default function App() {
     setRoute({ name: 'home' });
   };
 
-  if (solo) return <SoloGame key={solo.key} save={solo} onExit={goHome} />;
+  if (solo) {
+    const rematch = () => {
+      clearSolo(solo.key);
+      // Free games get a fresh board; a Daily or challenge rematch replays the same board
+      const run: Run = solo.run?.kind === 'free' || !solo.run ? { kind: 'free', seed: `f-${Math.random().toString(36).slice(2, 10)}` } : solo.run;
+      const next = { ...solo, key: Date.now(), run };
+      store('uni-solo', next);
+      setSolo(next);
+    };
+    return <SoloGame key={solo.key} save={solo} onExit={goHome} onRematch={rematch} />;
+  }
   if (DEMO) return <SoloGame save={{ seats: PERSONAS.slice(0, 4).map((p) => ({ name: p.name, isBot: true, persona: p.id })), options: {}, key: 0 }} onExit={() => (location.href = location.pathname)} demo />;
   if (route.name === 'room') return <OnlineRoom matchID={route.matchID} onExit={goHome} />;
   return (
@@ -454,11 +464,11 @@ function UniBoard(props: BoardProps<G> & ExtraProps) {
   return <GameScreen {...props} />;
 }
 
-function SoloGame({ save, onExit, demo }: { save: SoloSave; onExit: () => void; demo?: boolean }) {
+function SoloGame({ save, onExit, demo, onRematch }: { save: SoloSave; onExit: () => void; demo?: boolean; onRematch?: () => void }) {
   const { seats } = save;
   const { ClientC, stop } = useMemo(() => {
     const mp = demo ? Local() : Local({ persist: true, storageKey: `uni-solo-${save.key}` });
-    setRun(demo ? undefined : { kind: 'free', ...save.run, solo: true });
+    setRun(demo ? undefined : { kind: 'free', ...save.run, solo: true, rematch: onRematch });
     const game = withSetup({ seats, options: save.options }, save.run?.seed);
     const ClientC = Client({ game, board: UniBoard as any, multiplayer: mp, numPlayers: seats.length, debug: false, loading: Loading }) as any;
     const bots = seats.map((s, i) => ({ s, i })).filter((x) => x.s.isBot).map((x) => ({ playerID: String(x.i) }));

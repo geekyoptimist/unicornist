@@ -50,6 +50,7 @@ export interface Run {
   day?: number;
   challenge?: Challenge;
   solo?: boolean;
+  rematch?: () => void; // set by the solo game: same rivals and options, starts at once
 }
 
 let current: Run = { kind: 'free' };

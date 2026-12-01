@@ -173,7 +173,7 @@ export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: n
   g.fillStyle = INK;
   g.font = `800 22px ${FONT}`;
   const showStartup = iWon && !!extra.startup;
-  const kicker = showStartup ? `${winner.name.toUpperCase()}’S STARTUP IPO’D FIRST` : iWon ? 'IPO’D FIRST' : meIsPlayer ? 'IPO’D FIRST, BEATING ME' : 'IPO’D FIRST';
+  const kicker = showStartup ? `${winner.name.toUpperCase()}’S STARTUP IPO’D FIRST` : iWon ? 'IPO’D FIRST' : meIsPlayer ? 'BEAT ME TO IPO' : 'IPO’D FIRST';
   fit(g, kicker, 800, 22, 14, colW - 128);
   g.fillText(kicker, L + 128, 158);
   const headline = showStartup ? extra.startup! : winner.name;
@@ -218,7 +218,7 @@ export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: n
   const rw = W - 64 - R;
   g.fillStyle = INK;
   g.font = `800 24px ${FONT}`;
-  g.fillText(iWon || !meIsPlayer ? 'FUN INSIGHTS' : `ME VS ${winner.name.split(' ')[0].toUpperCase()}`, R, 140);
+  g.fillText(iWon || !meIsPlayer ? 'FUN INSIGHTS' : 'HOW IT WENT', R, 140);
   const ih = 118;
   insights.slice(0, 3).forEach((ins, i) => {
     const y = 160 + i * (ih + 18);
@@ -379,7 +379,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
             </p>
             {modalInsights.length > 0 && (
               <section className="go-insights" aria-label="Fun insights">
-                <h3>{iWon || spectator ? 'Fun insights' : `You vs ${winner.name}`}</h3>
+                <h3>{iWon || spectator ? 'Fun insights' : 'How your game went'}</h3>
                 <ol>
                   {modalInsights.map((ins, i) => (
                     <li key={ins.id} style={{ ['--ic' as any]: INSIGHT_COLORS[i % 3] }}>
@@ -399,7 +399,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
             )}
             {viral && viral.fresh.length > 0 && (
               <p className="go-trophy">
-                🏆 New trophy{viral.fresh.length > 1 ? 's' : ''}: first win over {listNames(viral.fresh.map((id) => PERSONAS.find((x) => x.id === id)?.name || id))}. {viral.trophies}/8 founders beaten
+                🏆 New {viral.fresh.length > 1 ? 'trophies' : 'trophy'}: first win over {listNames(viral.fresh.map((id) => PERSONAS.find((x) => x.id === id)?.name || id))}. {viral.trophies}/8 founders beaten
                 {viral.trophies === 8 ? '. You beat them all!' : '.'}
               </p>
             )}
@@ -442,7 +442,12 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
               </tbody>
             </table>
             <div className="go-actions">
-              <a className="btn primary big" href={intent} target="_blank" rel="noreferrer">
+              {getRun().rematch && (
+                <button className="btn primary big" onClick={getRun().rematch}>
+                  {viral?.run.kind === 'challenge' ? 'Try again' : 'Rematch'}
+                </button>
+              )}
+              <a className={`btn ${getRun().rematch ? '' : 'primary'} big`} href={intent} target="_blank" rel="noreferrer">
                 Post on X
               </a>
               {img && (
@@ -464,7 +469,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
                 View board
               </button>
               <button className="btn big" onClick={onExit}>
-                Play again
+                {getRun().rematch ? 'Home' : 'Play again'}
               </button>
             </div>
           </div>
