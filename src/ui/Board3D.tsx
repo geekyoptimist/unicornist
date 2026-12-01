@@ -32,6 +32,8 @@ export interface BoardInset {
 const VIEW_DIR = new Vector3(0, 0.88, 0.48).normalize();
 const SHOWCASE_DIR = new Vector3(0, 0.56, 0.83).normalize();
 const BASE_FOV = 38;
+/** Touch-first devices (phones, tablets): cap the pixel ratio a little lower, the gain on a small screen is invisible. */
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const INTRO_S = 2.1;
 const _intro = new Vector3();
 const _up = new Vector3(0, 1, 0);
@@ -65,8 +67,10 @@ function CameraRig({ G, inset, recenterKey, onHexClick, snap, intro, showcase }:
   // Island radius: furthest vertex plus room for the harbour piers and labels.
   const radius = useMemo(() => {
     let r = 0;
-    for (const v of board.vertices) r = Math.max(r, Math.hypot(v.x, v.y));
-    return r + 1.0;
+    for (const v of board.vertices) r = Math.max(r, Math.hypot(v.x, v.y) + 1.0);
+    // harbour piers and their ratio tags stick out past the coast
+    for (const p of board.ports || []) r = Math.max(r, Math.hypot(p.x, p.y) + 1.15);
+    return r;
   }, [board]);
   const ins = inset || { top: 0, right: 0, bottom: 0, left: 0 };
   const key = `${size.width}x${size.height}:${ins.top},${ins.right},${ins.bottom},${ins.left}:${radius.toFixed(2)}`;
@@ -420,7 +424,7 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
   return (
     <Canvas
       shadows
-      dpr={tier === 'high' ? [1, 2] : [1, 1.5]}
+      dpr={tier === 'high' ? [1, COARSE ? 1.75 : 2] : [1, 1.5]}
       camera={{ fov: BASE_FOV, near: 0.1, far: 220, position: [0, 10, 7] }}
       gl={{ antialias: tier !== 'high', powerPreference: 'high-performance', stencil: false }}
     >
@@ -442,8 +446,8 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
         position={[6, 11, 5]}
         intensity={2.1}
         color="#FFE6C4"
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
+        shadow-mapSize-width={tier === 'high' ? 2048 : 1024}
+        shadow-mapSize-height={tier === 'high' ? 2048 : 1024}
         shadow-camera-left={-7.5}
         shadow-camera-right={7.5}
         shadow-camera-top={7.5}
@@ -508,7 +512,7 @@ export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClic
         maxPolarAngle={1.05}
         enableDamping
         dampingFactor={0.12}
-        autoRotate={autoRotate}
+        autoRotate={autoRotate && !REDUCED_MOTION}
         autoRotateSpeed={0.6}
         makeDefault
       />
