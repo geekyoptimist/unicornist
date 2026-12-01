@@ -8,7 +8,8 @@ import { generateBoard } from './game/board';
 import type { G, GameOptions } from './game/types';
 import { GameScreen, ExtraProps } from './ui/GameScreen';
 import { Board3D } from './ui/Board3D';
-import { PERSONAS, PERSONA_BY_ID } from './bots/founders';
+import { PARODY_DISCLAIMER, PERSONAS, PERSONA_BY_ID, randomLineup } from './bots/founders';
+import { FounderBadge } from './ui/FounderBadge';
 import { startBots } from './bots/runner';
 import { getSpeed } from './ui/prefs';
 import { RulesModal } from './ui/Rules';
@@ -144,7 +145,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   };
   const [wake, setWake] = useState('');
   const [name, setName] = useState<string>(store<string>('uni-name') || '');
-  const [picked, setPicked] = useState<string[]>(['visionary', 'disruptor', 'growth']);
+  const [picked, setPicked] = useState<string[]>(['jobs', 'zuckerberg', 'bezos']);
   const [rules, setRules] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -158,7 +159,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
 
   const startSolo = () => {
     store('uni-name', name.trim());
-    const bots = picked.length >= 2 ? picked : ['visionary', 'disruptor'];
+    const bots = picked.length >= 2 ? picked : ['jobs', 'zuckerberg'];
     const seats: SeatConfig[] = [{ name: myName, isBot: false, persona: null }, ...bots.map((id) => ({ name: PERSONA_BY_ID[id].name, isBot: true, persona: id }))];
     if (saved) clearSolo(saved.key);
     onSolo(seats, options);
@@ -216,16 +217,15 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         )}
         <section className="mode">
           <h2>Play vs founder bots</h2>
-          <p className="muted">Pick up to 3 rivals.</p>
-          <div className="personas">
-            {PERSONAS.map((p) => (
-              <button key={p.id} className={`persona ${picked.includes(p.id) ? 'on' : ''}`} onClick={() => toggle(p.id)} aria-pressed={picked.includes(p.id)}>
-                <span className="p-emoji">{p.emoji}</span>
-                <span className="p-name">{p.name}</span>
-                <span className="p-tag">{p.tagline}</span>
-              </button>
-            ))}
-          </div>
+          <FounderPicker
+            picked={picked}
+            onToggle={toggle}
+            onRandom={() => {
+              sfx.click();
+              setPicked(randomLineup(3));
+            }}
+            hint="Pick 2 or 3 rivals."
+          />
           <OptionsPicker value={options} onChange={changeOptions} />
           <button className="btn primary big wide" onClick={startSolo} disabled={picked.length < 2}>
             {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${picked.length} bots`}
@@ -254,6 +254,44 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         </button>
       </main>
       {rules && <RulesModal onClose={() => setRules(false)} />}
+    </div>
+  );
+}
+
+/** Founder bot cards: monogram, name, company, archetype and a play-style hint. */
+function FounderPicker({ picked, onToggle, onRandom, hint, compact }: { picked: string[]; onToggle: (id: string) => void; onRandom: () => void; hint: string; compact?: boolean }) {
+  return (
+    <div className={`fpick ${compact ? 'compact' : ''}`}>
+      <div className="fpick-head">
+        <p className="muted">{hint}</p>
+        <button type="button" className="btn small fpick-rand" onClick={onRandom}>
+          🎲 Random lineup
+        </button>
+      </div>
+      <div className="founders">
+        {PERSONAS.map((p) => {
+          const on = picked.includes(p.id);
+          return (
+            <button key={p.id} type="button" className={`founder ${on ? 'on' : ''}`} onClick={() => onToggle(p.id)} aria-pressed={on} title={p.tagline}>
+              <FounderBadge id={p.id} size={compact ? 34 : 42} emoji />
+              <span className="f-body">
+                <span className="f-name">{p.name}</span>
+                <span className="f-co">
+                  {p.company} · <b className="f-arch">{p.archetype}</b>
+                </span>
+                <span className="f-style">{p.style}</span>
+                {!compact && <span className="f-tag">{p.tagline}</span>}
+              </span>
+              {on && (
+                <span className="f-check" aria-hidden>
+                  ✓
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <p className="disclaimer">{PARODY_DISCLAIMER}</p>
     </div>
   );
 }
@@ -402,7 +440,7 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
   const { matchData, playerID, moves, matchID, onExit, inviteUrl } = props;
   const [copied, setCopied] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [picked, setPicked] = useState<string[]>(['visionary', 'disruptor', 'serial']);
+  const [picked, setPicked] = useState<string[]>(['jobs', 'zuckerberg', 'musk']);
   const host = playerID === '0';
   const seats = matchData || [];
 
@@ -463,15 +501,13 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
         </ul>
         {host ? (
           <>
-            <p className="muted">Bots for empty seats:</p>
-            <div className="personas compact">
-              {PERSONAS.map((p) => (
-                <button key={p.id} className={`persona ${picked.includes(p.id) ? 'on' : ''}`} onClick={() => setPicked((x) => (x.includes(p.id) ? x.filter((y) => y !== p.id) : [...x, p.id]))}>
-                  <span className="p-emoji">{p.emoji}</span>
-                  <span className="p-name">{p.name}</span>
-                </button>
-              ))}
-            </div>
+            <FounderPicker
+              compact
+              picked={picked}
+              onToggle={(id) => setPicked((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]))}
+              onRandom={() => setPicked(randomLineup(Math.max(1, seats.filter((x: any) => !x.name).length)))}
+              hint="Bots for empty seats:"
+            />
             <button className="btn primary big wide" onClick={start} disabled={starting}>
               {starting ? 'Starting…' : 'Start the game'}
             </button>

@@ -15,8 +15,41 @@ import {
   valuation,
   vertexFree,
 } from '../game/rules';
-import { COSTS, G, Hand, OFFER_WINDOW_MS, PMF_MIN, RESOURCES, Resource, emptyHand, handSize } from '../game/types';
+import { COSTS, G, Hand, PMF_MIN, RESOURCES, Resource, emptyHand, handSize, statsOf } from '../game/types';
 import { PERSONA_BY_ID, Persona } from './founders';
+
+/**
+ * How long a bot keeps its own term sheet open for a human to answer. Shorter than the engine's
+ * OFFER_WINDOW_MS on purpose: a bot's sheet must never hold the table up for long. The UI's countdown
+ * bar uses this value too. Only the bot's first sheet of a quarter waits for humans at all.
+ */
+export const HUMAN_OFFER_WINDOW_MS = 6000;
+/** A human pointing at (or countering) a bot's sheet pauses its clock, but never for more than this in total. */
+export const OFFER_HOLD_MAX_MS = 15000;
+
+// Holds live in this module, so they only reach bots running in the same page (solo and hosted bots).
+const holds = new Map<number, { since: number | null; total: number }>();
+/** The UI calls this while the pointer is over a bot's term sheet, or while a counter to it is open. */
+export function setOfferHold(offerId: number, on: boolean, now = Date.now()) {
+  let h = holds.get(offerId);
+  if (!h) {
+    if (!on) return;
+    h = { since: null, total: 0 };
+    holds.set(offerId, h);
+    if (holds.size > 50) holds.delete(holds.keys().next().value as number);
+  }
+  if (on && h.since == null) h.since = now;
+  else if (!on && h.since != null) {
+    h.total += now - h.since;
+    h.since = null;
+  }
+}
+/** How long a sheet's clock has been paused so far (capped at OFFER_HOLD_MAX_MS). */
+export function offerHeldMs(offerId: number, now = Date.now()) {
+  const h = holds.get(offerId);
+  if (!h) return 0;
+  return Math.min(OFFER_HOLD_MAX_MS, h.total + (h.since != null ? now - h.since : 0));
+}
 
 export interface BotAction {
   move: string;
@@ -45,7 +78,7 @@ export const newMemory = (): BotMemory => ({
   countered: {},
 });
 
-const DEFAULT_PERSONA = PERSONA_BY_ID['serial'];
+const DEFAULT_PERSONA = PERSONA_BY_ID['musk'];
 
 function persona(G: G, pid: string): Persona {
   return PERSONA_BY_ID[G.players[pid].persona || ''] || DEFAULT_PERSONA;
@@ -212,7 +245,25 @@ function leader(G: G, pid: string): string | null {
   return best;
 }
 
-function hexDamage(G: G, pid: string, hexId: number): number {
+const cardsOf = (G: G, p: string) => G.players[p].handCount ?? handSize(G.players[p].hand);
+
+/** How much this founder wants to hit `rival` with the Hack, by their personality (all public info). */
+function targetPull(G: G, pid: string, per: Persona, rival: string, lead: string | null): number {
+  switch (per.hackTarget) {
+    case 'grudge': {
+      const n = statsOf(G, pid).stolenBy[rival] || 0;
+      return n ? 1 + Math.min(1, 0.35 * n) : rival === lead ? 1.25 : 1;
+    }
+    case 'richest':
+      return 1 + Math.min(0.8, 0.1 * cardsOf(G, rival)) + (rival === lead ? 0.15 : 0);
+    case 'weakest':
+      return 1.4 - Math.min(0.6, publicValuation(G, rival) / 12);
+    default:
+      return rival === lead ? 1.4 : 1;
+  }
+}
+
+function hexDamage(G: G, pid: string, hexId: number, per: Persona): number {
   const hex = G.board.hexes[hexId];
   if (hex.sector === 'saturated') return -5;
   const p = pips(hex.demand);
@@ -223,7 +274,7 @@ function hexDamage(G: G, pid: string, hexId: number): number {
     if (!b) continue;
     const mult = b.kind === 'unicorn' ? 2 : 1;
     if (b.owner === pid) s -= p * mult * 3;
-    else s += p * mult * (1 + publicValuation(G, b.owner) / 6) * (b.owner === lead ? 1.4 : 1);
+    else s += p * mult * (1 + publicValuation(G, b.owner) / 6) * targetPull(G, pid, per, b.owner, lead);
   }
   const hasVictim = hex.vertices.some((v) => G.buildings[v] && G.buildings[v].owner !== pid && (G.players[G.buildings[v].owner].handCount ?? handSize(G.players[G.buildings[v].owner].hand)) > 0);
   return s + (hasVictim ? 2 : 0);
@@ -283,7 +334,7 @@ export function botStep(G: G, ctx: Ctx, pid: string, mem: BotMemory, rand: () =>
       const threat = publicValuation(G, o.from) >= G.options.target - 2;
       if (canPay && !threat && gain > 0.15 * (1.75 - per.generosity)) return { move: 'respondOffer', args: [o.id, true] };
       // Maybe counter: offer what they want, ask for something we need more
-      if (canPay && !threat && !mem.countered[o.id] && rand() < per.tradeEagerness * 0.5) {
+      if (canPay && !threat && !mem.countered[o.id] && rand() < per.tradeEagerness * (0.3 + 0.4 * per.stubbornness)) {
         mem.countered[o.id] = true;
         const want = emptyHand();
         const best = RESOURCES.filter((r) => o.give[r] > 0).sort((a, b) => vals[b] - vals[a])[0];
@@ -355,7 +406,7 @@ export function botStep(G: G, ctx: Ctx, pid: string, mem: BotMemory, rand: () =>
       let best = targets[0];
       let bs = -Infinity;
       for (const t of targets) {
-        const s = hexDamage(G, pid, t) + rand() * 0.5;
+        const s = hexDamage(G, pid, t, per) + rand() * 0.5;
         if (s > bs) {
           bs = s;
           best = t;
@@ -364,7 +415,9 @@ export function botStep(G: G, ctx: Ctx, pid: string, mem: BotMemory, rand: () =>
       return { move: 'moveHack', args: [best] };
     }
     case 'steal': {
-      const c = G.stealCandidates.slice().sort((a, b) => publicValuation(G, b) - publicValuation(G, a) || (G.players[b].handCount ?? 0) - (G.players[a].handCount ?? 0));
+      const lead = leader(G, pid);
+      const score = (r: string) => (publicValuation(G, r) + 0.2 * Math.min(cardsOf(G, r), 8)) * targetPull(G, pid, per, r, lead);
+      const c = G.stealCandidates.slice().sort((a, b) => score(b) - score(a));
       return { move: 'steal', args: [c[0]] };
     }
     case 'main':
@@ -395,17 +448,22 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       for (const c of counters) {
         // they give c.give, we give c.want
         const gain = handValue(c.give, vals) - handValue(c.want, vals);
-        if (gain > 0 && canAfford(hand, c.want) && publicValuation(G, c.from) < G.options.target - 2) {
+        if (gain > per.stubbornness * 0.5 && canAfford(hand, c.want) && publicValuation(G, c.from) < G.options.target - 2) {
           mem.waitingOffer = null;
           return { move: 'acceptOffer', args: [c.id] };
         }
       }
-      const everyone = G.order.filter((p) => p !== pid).every((p) => o.responses[p]);
       mem.waitSteps += 1;
       if (!mem.waitStart) mem.waitStart = Date.now();
-      // Give humans the full answer window (the UI shows them a countdown); bots answer within a few steps.
-      const humanPending = G.order.some((p) => p !== pid && !o.responses[p] && !G.players[p].isBot);
-      if (!everyone && (mem.waitSteps < 4 || (humanPending && Date.now() - mem.waitStart < OFFER_WINDOW_MS))) return null;
+      // Who can still answer: a rival who visibly holds fewer cards than we ask for can't pay, so don't wait on them.
+      const wantN = handSize(o.want);
+      const canAnswer = (p: string) => p !== pid && !o.responses[p] && (G.players[p].handCount ?? handSize(G.players[p].hand)) >= wantN;
+      const open = G.order.filter(canAnswer);
+      const botsPending = open.some((p) => G.players[p].isBot);
+      // Humans get a short window (the UI shows a countdown), and only for the first sheet of the quarter;
+      // bots answer within a few steps. Close as soon as everyone who could answer has.
+      const humanPending = mem.offersSent <= 1 && open.some((p) => !G.players[p].isBot);
+      if (open.length && ((botsPending && mem.waitSteps < 4) || (humanPending && Date.now() - mem.waitStart - offerHeldMs(o.id) < HUMAN_OFFER_WINDOW_MS))) return null;
       mem.waitingOffer = null;
       return { move: 'cancelOffer', args: [o.id] };
     }
@@ -510,6 +568,12 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       else if (mem.offersSent === 1 && hand[spare[0]] - cost[spare[0]] >= 2) give[spare[0]] = 2;
       const want = emptyHand();
       want[need] = 1;
+      // Hagglers open by asking for two cards (their second-biggest need too) for one
+      if (mem.offersSent === 0 && missingCount >= 2 && rand() < per.haggle) {
+        const other = deficit.find((r) => r !== need);
+        if (other) want[other] += 1;
+        else if (cost[need] - hand[need] >= 2) want[need] += 1;
+      }
       mem.offersSent += 1;
       mem.waitingOffer = -1; // filled in when we see it
       return { move: 'offerTrade', args: [give, want] };

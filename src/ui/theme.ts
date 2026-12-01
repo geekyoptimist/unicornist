@@ -39,11 +39,12 @@ export const SECTOR_LIGHT: Record<SectorType, string> = {
   saturated: '#F5EBD3',
 };
 
-// Seat colours chosen to stand out on every tile colour (pieces also get an ink outline)
+// Seat colours chosen to stand out on every tile colour (pieces also get an ink outline).
+// Purple sits toward magenta (hue ~295) so it never reads as Blue on a small phone board, even with deuteranopia.
 export const PLAYER_COLORS = [
   { name: 'Blue', hex: '#2563EB', text: '#FFFFFF' },
   { name: 'Rose', hex: '#E11D48', text: '#FFFFFF' },
-  { name: 'Purple', hex: '#7C3AED', text: '#FFFFFF' },
+  { name: 'Purple', hex: '#A21CAF', text: '#FFFFFF' },
   { name: 'Orange', hex: '#F97316', text: '#1D1640' },
 ];
 

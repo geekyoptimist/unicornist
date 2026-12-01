@@ -30,9 +30,17 @@ function seeded(seed: number) {
   };
 }
 
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+const appear: Record<string, number> = {};
+
 function runGame(i: number): Result {
-  const personas = Array.from({ length: nPlayers }, (_, k) => PERSONAS[(i + k) % PERSONAS.length]);
+  // Rotate who sits together: consecutive founders, then strided lineups, so every pairing comes up.
+  const N = PERSONAS.length;
+  const strides = [1, 3, 5, 7].filter((s) => gcd(s, N) === 1);
+  const stride = strides[Math.floor(i / N) % strides.length] || 1;
+  const personas = Array.from({ length: nPlayers }, (_, k) => PERSONAS[(i + k * stride) % N]);
   const seats = personas.map((p) => ({ name: p.name, isBot: true, persona: p.id }));
+  for (const p of personas) appear[p.id] = (appear[p.id] || 0) + 1;
   const game = withSetup({ seats } as any, `sim-${i}`);
   const client = Client({ game, numPlayers: nPlayers });
   client.start();
@@ -125,7 +133,8 @@ console.log(`games ${games}, players ${nPlayers}, ok ${ok.length}, errors ${errs
 console.log(`rounds avg ${avg(ok.map((r) => r.rounds)).toFixed(1)}, min ${Math.min(...ok.map((r) => r.rounds))}, max ${Math.max(...ok.map((r) => r.rounds))}`);
 console.log(`actions avg ${avg(ok.map((r) => r.actions)).toFixed(0)}, B2B trades/game ${avg(ok.map((r) => r.trades)).toFixed(1)}, steals/game ${avg(ok.map((r) => r.steals)).toFixed(1)}`);
 console.log(`max rounds without building (worst player) avg ${avg(ok.map((r) => r.maxIdle)).toFixed(1)}, max ${Math.max(...ok.map((r) => r.maxIdle))}`);
-console.log('wins by persona', wins);
+console.log('wins by persona (wins / games played = win rate; fair share is ' + ((100 / nPlayers).toFixed(0)) + '%)');
+for (const p of PERSONAS) console.log(`  ${p.id.padEnd(13)} ${p.name.padEnd(17)} ${String(wins[p.id] || 0).padStart(3)} / ${String(appear[p.id] || 0).padStart(3)} = ${(((wins[p.id] || 0) / Math.max(1, appear[p.id] || 0)) * 100).toFixed(0)}%  (${(((wins[p.id] || 0) / Math.max(1, ok.length)) * 100).toFixed(1)}% of all wins)`);
 const sorted = ok.map((r) => r.vals.slice().sort((a, b) => b - a));
 console.log(`avg final valuations (sorted) ${[0, 1, 2, 3].slice(0, nPlayers).map((k) => avg(sorted.map((v) => v[k])).toFixed(1)).join(' / ')}`);
 const errKinds: Record<string, number> = {};

@@ -1,631 +1,242 @@
-import { Canvas, ThreeEvent, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { pips } from '../game/board';
-import type { FxEvent, G, Hex, Resource, SectorType } from '../game/types';
-import { PLAYER_COLORS, SECTOR_COLOR, SECTOR_DARK, SECTOR_TOP, INK } from './theme';
-import { iconDataUrl } from './icons';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FxEvent, G } from '../game/types';
+import { PLAYER_COLORS } from './theme';
+import { TOP } from './board3d/common';
+import { Tile } from './board3d/tiles';
+import { Plane, Raycaster, Vector2, Vector3 } from 'three';
+import { type Arrival, hackSpot, DropIn, FeaturePiece, FundingPiece, TheHack, UnicornPiece } from './board3d/pieces';
+import { Effects, spawnEffect } from './board3d/effects';
+import { EdgeMarker, VertexMarker } from './board3d/markers';
+import { Floater, FloaterSprite } from './board3d/floaters';
+import { Ocean } from './board3d/environment';
+import { Harbors } from './board3d/ports';
 
 export type Pick =
   | { kind: 'vertex'; ids: number[]; onPick: (id: number) => void; style?: 'funding' | 'unicorn' }
   | { kind: 'edge'; ids: number[]; onPick: (id: number) => void }
   | { kind: 'hex'; ids: number[]; onPick: (id: number) => void; selected?: number[] };
 
-const TILE_H = 0.28;
-const TOP = TILE_H;
-
-// ---------- textures ----------
-
-const texCache = new Map<string, THREE.Texture>();
-function tokenTexture(n: number): THREE.Texture {
-  const key = `tok${n}`;
-  if (texCache.has(key)) return texCache.get(key)!;
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#FFFBF2';
-  g.beginPath();
-  g.arc(128, 128, 124, 0, Math.PI * 2);
-  g.fill();
-  g.lineWidth = 10;
-  g.strokeStyle = INK;
-  g.stroke();
-  const hot = n === 6 || n === 8;
-  g.fillStyle = hot ? '#D7263D' : INK;
-  g.font = `800 ${hot ? 128 : 116}px "Bricolage Grotesque", system-ui, sans-serif`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(String(n), 128, 116);
-  const p = pips(n);
-  const w = (p - 1) * 22;
-  for (let i = 0; i < p; i++) {
-    g.beginPath();
-    g.arc(128 - w / 2 + i * 22, 196, 8, 0, Math.PI * 2);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  texCache.set(key, t);
-  return t;
+export interface BoardInset {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
 }
 
-function labelTexture(text: string, sub: string, bg: string, fg = INK): THREE.Texture {
-  const key = `lbl${text}|${sub}|${bg}`;
-  if (texCache.has(key)) return texCache.get(key)!;
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const g = c.getContext('2d')!;
-  const r = 28;
-  g.fillStyle = bg;
-  g.strokeStyle = INK;
-  g.lineWidth = 8;
-  g.beginPath();
-  g.roundRect(6, 6, 244, 116, r);
-  g.fill();
-  g.stroke();
-  g.fillStyle = fg;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.font = '800 54px "Bricolage Grotesque", system-ui, sans-serif';
-  g.fillText(text, 128, sub ? 48 : 64);
-  if (sub) {
-    g.font = '600 30px "Bricolage Grotesque", system-ui, sans-serif';
-    g.fillText(sub, 128, 94);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  texCache.set(key, t);
-  return t;
+const VIEW_DIR = new Vector3(0, 0.88, 0.48).normalize();
+
+/**
+ * Frames the board inside the part of the screen the HUD leaves free (`inset`, in CSS px).
+ * The camera keeps one fixed angle; its distance is solved so the whole island (with harbours) fits the
+ * safe rectangle, and a view offset moves the board's centre to that rectangle's centre.
+ * `recenterKey` changes ease the view back to this framing; `onHexClick` reports plain clicks (not drags)
+ * on any tile, so the HUD can explain why a tile isn't a legal target.
+ */
+/** Build targets for tap-to-nearest resolution on phones: world positions (x, y, z triplets) and their ids. */
+interface SnapTargets {
+  ids: number[];
+  pts: Float32Array;
+  onPick: (id: number) => void;
 }
+/** A tap within this many CSS px of a build target picks it (nearest wins), well over the 44 px touch guideline. */
+const SNAP_PX = 34;
+const _snap = new Vector3();
 
-/** A resource icon in a white ink-ringed disc, drawn from the same SVG the UI uses. */
-function iconTexture(r: SectorType): THREE.Texture {
-  const key = `ico${r}`;
-  if (texCache.has(key)) return texCache.get(key)!;
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  const disc = () => {
-    g.clearRect(0, 0, 128, 128);
-    g.fillStyle = '#FFFFFF';
-    g.strokeStyle = INK;
-    g.lineWidth = 7;
-    g.beginPath();
-    g.arc(64, 64, 58, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-  };
-  disc();
-  const img = new Image();
-  img.onload = () => {
-    disc();
-    g.drawImage(img, 22, 22, 84, 84);
-    t.needsUpdate = true;
-  };
-  img.src = iconDataUrl(r);
-  texCache.set(key, t);
-  return t;
-}
-
-/** A mesh with a thin ink outline (an inverted hull), so pieces read on every tile colour. */
-function Inked({ children, color, position, rotation, k = 1.14, roughness = 0.4 }: { children: React.ReactElement; color: string; position?: [number, number, number]; rotation?: [number, number, number]; k?: number; roughness?: number }) {
-  return (
-    <group position={position} rotation={rotation}>
-      <mesh castShadow>
-        {children}
-        <meshStandardMaterial color={color} roughness={roughness} />
-      </mesh>
-      <mesh scale={k}>
-        {children}
-        <meshBasicMaterial color={INK} side={THREE.BackSide} />
-      </mesh>
-    </group>
-  );
-}
-
-// ---------- tiles and props ----------
-
-function seeded(n: number) {
-  let s = (n * 2654435761) >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-// Where each tile shows its resource icon: a prop-free spot on the outer ring
-const iconAt = (i: number): [number, number] => [Math.cos((i / 6) * Math.PI * 2 + 0.5) * 0.6, Math.sin((i / 6) * Math.PI * 2 + 0.5) * 0.6];
-const ICON_SPOT: Record<SectorType, [number, number]> = {
-  cash: iconAt(3),
-  talent: iconAt(5),
-  ip: iconAt(3),
-  code: iconAt(4),
-  users: iconAt(4),
-  saturated: [0, 0],
-};
-
-const Prop = memo(function Prop({ hex }: { hex: Hex }) {
-  const r = seeded(hex.id + 11);
-  const spots = [0, 1, 2, 3, 4, 5].map((i) => {
-    const a = (i / 6) * Math.PI * 2 + 0.5;
-    return [Math.cos(a) * 0.56, Math.sin(a) * 0.56] as [number, number];
-  });
-  const pick = (k: number) => spots.filter((_, i) => i % 2 === k % 2).slice(0, 3);
-  const c = SECTOR_COLOR[hex.sector];
-  switch (hex.sector) {
-    case 'cash':
-      // Grain-gold coin stacks
-      return (
-        <group>
-          {pick(0).map(([x, z], i) => {
-            const n = 2 + Math.floor(r() * 3);
-            return (
-              <group key={i} position={[x, TOP, z]}>
-                {Array.from({ length: n }).map((_, k) => (
-                  <mesh key={k} castShadow position={[(k % 2) * 0.015, 0.03 + k * 0.055, 0]}>
-                    <cylinderGeometry args={[0.11, 0.11, 0.05, 14]} />
-                    <meshStandardMaterial color={k % 2 ? '#F6C653' : '#E9A91C'} roughness={0.35} metalness={0.25} />
-                  </mesh>
-                ))}
-              </group>
-            );
-          })}
-        </group>
-      );
-    case 'code':
-      // Stacked code bricks
-      return (
-        <group>
-          {pick(1).map(([x, z], i) => (
-            <group key={i} position={[x, TOP, z]} rotation={[0, r() * Math.PI, 0]}>
-              {[
-                [-0.07, 0.04, 0],
-                [0.07, 0.04, 0],
-                [0, 0.12, 0],
-              ].map(([bx, by, bz], k) => (
-                <group key={k} position={[bx, by, bz]}>
-                  <mesh castShadow>
-                    <boxGeometry args={[0.13, 0.08, 0.1]} />
-                    <meshStandardMaterial color={k === 2 ? '#B84A33' : '#A8442F'} roughness={0.8} />
-                  </mesh>
-                  <mesh position={[0, 0, 0.051]}>
-                    <planeGeometry args={[0.07, 0.018]} />
-                    <meshBasicMaterial color="#FFE1D6" />
-                  </mesh>
-                </group>
-              ))}
-            </group>
-          ))}
-        </group>
-      );
-    case 'talent':
-      return (
-        <group>
-          {pick(0).map(([x, z], i) => (
-            <group key={i} position={[x, TOP, z]}>
-              <mesh castShadow position={[0, 0.06, 0]}>
-                <cylinderGeometry args={[0.03, 0.03, 0.12, 5]} />
-                <meshStandardMaterial color="#7A4B21" />
-              </mesh>
-              <mesh castShadow position={[0, 0.22, 0]}>
-                <coneGeometry args={[0.13, 0.28, 6]} />
-                <meshStandardMaterial color="#3E9B4F" flatShading />
-              </mesh>
-            </group>
-          ))}
-          <mesh castShadow position={[spots[1][0], TOP + 0.08, spots[1][1]]}>
-            <boxGeometry args={[0.22, 0.16, 0.14]} />
-            <meshStandardMaterial color="#FFF3D6" />
-          </mesh>
-        </group>
-      );
-    case 'users':
-      return (
-        <group>
-          {pick(1).map(([x, z], i) => (
-            <Bobber key={i} phase={i * 1.7 + hex.id}>
-              <mesh castShadow position={[x, TOP + 0.2, z]}>
-                <icosahedronGeometry args={[0.1 + r() * 0.04, 0]} />
-                <meshStandardMaterial color="#FFFFFF" flatShading />
-              </mesh>
-            </Bobber>
-          ))}
-        </group>
-      );
-    case 'ip':
-      return (
-        <group>
-          {pick(0).map(([x, z], i) => (
-            <group key={i} position={[x, TOP, z]}>
-              <mesh castShadow position={[0, 0.09, 0]}>
-                <coneGeometry args={[0.13, 0.2, 5]} />
-                <meshStandardMaterial color="#6F7F8C" roughness={0.7} flatShading />
-              </mesh>
-              <mesh castShadow position={[0, 0.22, 0]}>
-                <octahedronGeometry args={[0.07, 0]} />
-                <meshStandardMaterial color="#DCE3E8" emissive="#FFD84D" emissiveIntensity={0.35} roughness={0.2} flatShading />
-              </mesh>
-              <mesh position={[0, 0.06, 0]}>
-                <coneGeometry args={[0.09, 0.1, 5]} />
-                <meshStandardMaterial color="#5D6D7A" roughness={0.8} flatShading />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      );
-    case 'saturated':
-      return (
-        <group>
-          {Array.from({ length: 14 }).map((_, i) => {
-            const a = r() * Math.PI * 2;
-            const d = 0.25 + r() * 0.45;
-            const h = 0.05 + r() * 0.1;
-            return (
-              <mesh key={i} castShadow position={[Math.cos(a) * d, TOP + h / 2, Math.sin(a) * d]}>
-                <boxGeometry args={[0.09, h, 0.09]} />
-                <meshStandardMaterial color={['#B8AE9F', '#A39887', '#C9BFB0'][i % 3]} />
-              </mesh>
-            );
-          })}
-        </group>
-      );
-  }
-});
-
-function Bobber({ children, phase }: { children: React.ReactNode; phase: number }) {
-  const ref = useRef<THREE.Group>(null);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.position.y = Math.sin(clock.elapsedTime * 1.6 + phase) * 0.04;
-  });
-  return <group ref={ref}>{children}</group>;
-}
-
-function Tile({ hex, pickable, selected, onPick, hacked }: { hex: Hex; pickable: boolean; selected: boolean; onPick?: () => void; hacked: boolean }) {
-  const [hover, setHover] = useState(false);
-  const lift = useRef(0);
-  const ref = useRef<THREE.Group>(null);
-  useFrame((_, dt) => {
-    const target = pickable ? (hover ? 0.12 : 0.05) : 0;
-    lift.current += (target - lift.current) * Math.min(1, dt * 10);
-    if (ref.current) ref.current.position.y = lift.current;
-  });
-  const top = SECTOR_TOP[hex.sector];
-  return (
-    <group position={[hex.x, 0, hex.y]}>
-      <group ref={ref}>
-        <mesh
-          castShadow
-          receiveShadow
-          position={[0, TILE_H / 2, 0]}
-          onPointerOver={(e) => {
-            if (!pickable) return;
-            e.stopPropagation();
-            setHover(true);
-            document.body.style.cursor = 'pointer';
-          }}
-          onPointerOut={() => {
-            setHover(false);
-            document.body.style.cursor = '';
-          }}
-          onClick={(e) => {
-            if (!pickable || !onPick) return;
-            e.stopPropagation();
-            onPick();
-          }}
-        >
-          <cylinderGeometry args={[0.97, 1, TILE_H, 6]} />
-          <meshStandardMaterial color={SECTOR_DARK[hex.sector]} roughness={0.85} />
-        </mesh>
-        <mesh receiveShadow position={[0, TILE_H + 0.001, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-          <circleGeometry args={[0.92, 6]} />
-          <meshStandardMaterial color={selected ? '#FFF27A' : top} roughness={0.9} />
-        </mesh>
-        <Prop hex={hex} />
-        <sprite position={[ICON_SPOT[hex.sector][0], TOP + 0.24, ICON_SPOT[hex.sector][1]]} scale={[0.42, 0.42, 1]}>
-          <spriteMaterial map={iconTexture(hex.sector)} depthWrite={false} />
-        </sprite>
-        {hex.demand != null && (
-          <group position={[0, TOP, 0]}>
-            <mesh position={[0, 0.025, 0]} castShadow>
-              <cylinderGeometry args={[0.31, 0.31, 0.05, 32]} />
-              <meshStandardMaterial color={INK} />
-            </mesh>
-            <mesh position={[0, 0.052, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <circleGeometry args={[0.3, 32]} />
-              <meshStandardMaterial map={tokenTexture(hex.demand)} roughness={0.8} />
-            </mesh>
-          </group>
-        )}
-        {pickable && (
-          <mesh position={[0, TOP + 0.08, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-            <ringGeometry args={[0.8, 0.9, 6]} />
-            <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} transparent opacity={0.9} />
-          </mesh>
-        )}
-        {hacked && <HackGlitchTint />}
-      </group>
-    </group>
-  );
-}
-
-function HackGlitchTint() {
-  const ref = useRef<THREE.MeshBasicMaterial>(null);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.opacity = 0.25 + 0.15 * Math.abs(Math.sin(clock.elapsedTime * 7)) * (Math.random() > 0.9 ? 2 : 1);
-  });
-  return (
-    <mesh position={[0, TOP + 0.005, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-      <circleGeometry args={[0.95, 6]} />
-      <meshBasicMaterial ref={ref} color="#1D1640" transparent opacity={0.3} />
-    </mesh>
-  );
-}
-
-// ---------- pieces ----------
-
-function DropIn({ children, position, delay = 0 }: { children: React.ReactNode; position: [number, number, number]; delay?: number }) {
-  const ref = useRef<THREE.Group>(null);
-  const t = useRef(-delay);
-  useFrame((_, dt) => {
-    if (!ref.current) return;
-    if (t.current >= 1) return;
-    t.current = Math.min(1, t.current + dt * 2.6);
-    const k = Math.max(0, t.current);
-    // ease out with a small bounce
-    const y = k < 1 ? (1 - k) * (1 - k) * 2.2 - Math.sin(k * Math.PI) * 0.05 : 0;
-    ref.current.position.set(position[0], position[1] + y, position[2]);
-    const s = 0.6 + 0.4 * Math.min(1, k * 1.5);
-    ref.current.scale.setScalar(s);
-  });
-  return (
-    <group ref={ref} position={[position[0], position[1] + 2.2, position[2]]}>
-      {children}
-    </group>
-  );
-}
-
-function FundingPiece({ color }: { color: string }) {
-  return (
-    <group>
-      <Inked color={color} position={[0, 0.1, 0]}>
-        <boxGeometry args={[0.24, 0.2, 0.24]} />
-      </Inked>
-      <Inked color={color} position={[0, 0.27, 0]} rotation={[0, Math.PI / 4, 0]} k={1.12}>
-        <coneGeometry args={[0.2, 0.16, 4]} />
-      </Inked>
-      <mesh position={[0, 0.1, 0.121]}>
-        <planeGeometry args={[0.07, 0.1]} />
-        <meshBasicMaterial color={INK} />
-      </mesh>
-    </group>
-  );
-}
-
-function UnicornPiece({ color }: { color: string }) {
-  const horn = useRef<THREE.Mesh>(null);
-  useFrame(({ clock }) => {
-    if (horn.current) horn.current.rotation.y = clock.elapsedTime * 1.5;
-  });
-  return (
-    <group>
-      <Inked color={color} position={[0, 0.12, 0]} k={1.1}>
-        <boxGeometry args={[0.32, 0.24, 0.32]} />
-      </Inked>
-      <Inked color={color} position={[0, 0.36, 0]}>
-        <boxGeometry args={[0.2, 0.26, 0.2]} />
-      </Inked>
-      <mesh ref={horn} castShadow position={[0, 0.6, 0]}>
-        <coneGeometry args={[0.07, 0.24, 6]} />
-        <meshStandardMaterial color="#FFD84D" emissive="#FF5FA2" emissiveIntensity={0.25} metalness={0.4} roughness={0.2} flatShading />
-      </mesh>
-    </group>
-  );
-}
-
-function FeaturePiece({ color, len, angle }: { color: string; len: number; angle: number }) {
-  return (
-    <group rotation={[0, angle, 0]} position={[0, 0.05, 0]}>
-      <mesh castShadow>
-        <boxGeometry args={[len, 0.09, 0.1]} />
-        <meshStandardMaterial color={color} roughness={0.45} />
-      </mesh>
-      <mesh>
-        <boxGeometry args={[len + 0.03, 0.12, 0.14]} />
-        <meshBasicMaterial color={INK} side={THREE.BackSide} />
-      </mesh>
-    </group>
-  );
-}
-
-function TheHack({ hex }: { hex: Hex }) {
-  const ref = useRef<THREE.Group>(null);
-  const pos = useRef(new THREE.Vector3(hex.x, 1.3, hex.y));
-  useFrame(({ clock }, dt) => {
-    if (!ref.current) return;
-    const target = new THREE.Vector3(hex.x, 0.85 + Math.sin(clock.elapsedTime * 2) * 0.08, hex.y);
-    pos.current.lerp(target, Math.min(1, dt * 4));
-    ref.current.position.copy(pos.current);
-    ref.current.rotation.y += dt * 1.2;
-    const glitch = Math.random() > 0.94;
-    ref.current.position.x += glitch ? (Math.random() - 0.5) * 0.08 : 0;
-    ref.current.scale.setScalar(glitch ? 1.08 : 1);
-  });
-  return (
-    <group ref={ref}>
-      <mesh castShadow>
-        <octahedronGeometry args={[0.28, 0]} />
-        <meshStandardMaterial color="#14102B" roughness={0.3} metalness={0.5} flatShading />
-      </mesh>
-      <mesh>
-        <octahedronGeometry args={[0.34, 0]} />
-        <meshBasicMaterial color="#FF2E63" wireframe />
-      </mesh>
-      <pointLight color="#FF2E63" intensity={1.2} distance={2} />
-    </group>
-  );
-}
-
-// ---------- pick markers ----------
-
-function VertexMarker({ x, z, onPick, kind }: { x: number; z: number; onPick: () => void; kind?: 'funding' | 'unicorn' }) {
-  const ref = useRef<THREE.Group>(null);
-  const [hover, setHover] = useState(false);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.scale.setScalar((hover ? 1.3 : 1) * (1 + Math.sin(clock.elapsedTime * 5) * 0.12));
-  });
-  return (
-    <group
-      ref={ref}
-      position={[x, TOP + (kind === 'unicorn' ? 0.75 : 0.16), z]}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        setHover(true);
-        document.body.style.cursor = 'pointer';
-      }}
-      onPointerOut={() => {
-        setHover(false);
-        document.body.style.cursor = '';
-      }}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onPick();
-      }}
-    >
-      {/* Big, high-contrast target: white core with a thick ink ring */}
-      <mesh>
-        <sphereGeometry args={[0.11, 16, 12]} />
-        <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.12, 0.18, 32]} />
-        <meshBasicMaterial color={INK} side={THREE.DoubleSide} />
-      </mesh>
-      {/* Larger invisible hit area for fingers */}
-      <mesh visible={false}>
-        <sphereGeometry args={[0.3, 8, 6]} />
-      </mesh>
-    </group>
-  );
-}
-
-function EdgeMarker({ x, z, angle, len, onPick }: { x: number; z: number; angle: number; len: number; onPick: () => void }) {
-  const [hover, setHover] = useState(false);
-  const ref = useRef<THREE.Group>(null);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.scale.y = ref.current.scale.z = hover ? 1.3 : 1 + Math.sin(clock.elapsedTime * 5) * 0.15;
-  });
-  return (
-    <group
-      ref={ref}
-      position={[x, TOP + 0.08, z]}
-      rotation={[0, angle, 0]}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        setHover(true);
-        document.body.style.cursor = 'pointer';
-      }}
-      onPointerOut={() => {
-        setHover(false);
-        document.body.style.cursor = '';
-      }}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onPick();
-      }}
-    >
-      <mesh>
-        <boxGeometry args={[len * 0.66, 0.12, 0.17]} />
-        <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} />
-      </mesh>
-      <mesh>
-        <boxGeometry args={[len * 0.66 + 0.06, 0.15, 0.25]} />
-        <meshBasicMaterial color={INK} side={THREE.BackSide} />
-      </mesh>
-    </group>
-  );
-}
-
-// ---------- floating revenue ----------
-
-interface Floater {
-  key: string;
-  x: number;
-  z: number;
-  res: Resource;
-  n: number;
-  delay: number;
-}
-
-function FloaterSprite({ f, onDone }: { f: Floater; onDone: () => void }) {
-  const ref = useRef<THREE.Sprite>(null);
-  const t = useRef(-f.delay);
-  useFrame((_, dt) => {
-    t.current += dt;
-    if (!ref.current) return;
-    const k = Math.max(0, t.current);
-    ref.current.position.set(f.x, TOP + 0.5 + k * 1.1, f.z);
-    const m = ref.current.material as THREE.SpriteMaterial;
-    m.opacity = t.current < 0 ? 0 : k < 0.15 ? k / 0.15 : Math.max(0, 1 - (k - 0.8) / 0.6);
-    const s = 0.42 * Math.min(1, k * 4 + 0.3);
-    ref.current.scale.set(s, s, s);
-    if (k > 1.5) onDone();
-  });
-  return (
-    <sprite ref={ref} position={[f.x, TOP + 0.5, f.z]}>
-      <spriteMaterial map={iconTexture(f.res)} transparent opacity={0} depthWrite={false} />
-    </sprite>
-  );
-}
-
-// ---------- scene ----------
-
-function CameraRig() {
-  const { camera, size } = useThree();
+function CameraRig({ G, inset, recenterKey, onHexClick, snap }: { G: G; inset?: BoardInset; recenterKey?: number; onHexClick?: (hexId: number) => void; snap?: SnapTargets | null }) {
+  const { camera, size, gl } = useThree();
   const controls = useThree((s) => s.controls) as any;
+  const fitPos = useRef(new Vector3(0, 12, 6.5));
+  const anim = useRef<{ from: Vector3; t: number } | null>(null);
+  const { board } = G;
+  // Island radius: furthest vertex plus room for the harbour piers and labels.
+  const radius = useMemo(() => {
+    let r = 0;
+    for (const v of board.vertices) r = Math.max(r, Math.hypot(v.x, v.y));
+    return r + 1.0;
+  }, [board]);
+  const ins = inset || { top: 0, right: 0, bottom: 0, left: 0 };
+  const key = `${size.width}x${size.height}:${ins.top},${ins.right},${ins.bottom},${ins.left}:${radius.toFixed(2)}`;
+
   useEffect(() => {
-    const aspect = size.width / size.height;
-    const portrait = aspect < 0.8;
-    const dist = portrait ? 12.8 / Math.max(aspect, 0.42) : aspect < 1.2 ? 15 : 13.6;
-    // On phones the dock covers the lower part of the screen, so aim below the centre to lift the board up.
-    const tz = portrait ? 2.6 : 0.6;
-    camera.position.set(0, dist * 0.88, dist * 0.48 + tz);
-    camera.lookAt(0, 0, tz);
-    camera.updateProjectionMatrix();
-    if (controls?.target) {
-      controls.target.set(0, 0, tz);
-      controls.update();
+    const cam = camera as any;
+    const W = size.width;
+    const H = size.height;
+    if (!W || !H) return;
+    const safeW = Math.max(120, W - ins.left - ins.right);
+    const safeH = Math.max(120, H - ins.top - ins.bottom);
+    cam.clearViewOffset?.();
+    // Sample the island's rim (plus a little height for pieces) and measure its on-screen box at distance d.
+    const pts: Vector3[] = [];
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      pts.push(new Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius), new Vector3(Math.cos(a) * (radius - 0.9), 0.6, Math.sin(a) * (radius - 0.9)));
     }
-  }, [size.width, size.height, camera, controls]);
+    const tmp = new Vector3();
+    const measure = (d: number) => {
+      camera.position.copy(VIEW_DIR).multiplyScalar(d);
+      camera.lookAt(0, 0, 0);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of pts) {
+        tmp.copy(p).project(camera);
+        const x = ((tmp.x + 1) / 2) * W;
+        const y = ((1 - tmp.y) / 2) * H;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return { w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+    };
+    let lo = 4, hi = 80;
+    for (let i = 0; i < 28; i++) {
+      const mid = (lo + hi) / 2;
+      const m = measure(mid);
+      if (m.w <= safeW * 0.97 && m.h <= safeH * 0.97) hi = mid;
+      else lo = mid;
+    }
+    const d = hi;
+    const m = measure(d);
+    // Shift the projection so the island's box is centred in the safe rectangle.
+    const sx = ins.left + safeW / 2 - m.cx;
+    const sy = ins.top + safeH / 2 - m.cy;
+    if (Math.abs(sx) > 0.5 || Math.abs(sy) > 0.5) cam.setViewOffset?.(W, H, -sx, -sy, W, H);
+    camera.updateProjectionMatrix();
+    fitPos.current.copy(camera.position);
+    anim.current = null;
+    if (controls) {
+      controls.target?.set(0, 0, 0);
+      controls.minDistance = d / 1.4;
+      controls.maxDistance = d / 0.85;
+      controls.update?.();
+    }
+  }, [key, camera, controls]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Recenter: ease back to the fitted view in 400 ms.
+  const firstKey = useRef(recenterKey);
+  useEffect(() => {
+    if (recenterKey === firstKey.current) return;
+    anim.current = { from: camera.position.clone(), t: 0 };
+  }, [recenterKey, camera]);
+  useFrame((_, dt) => {
+    const a = anim.current;
+    if (!a) return;
+    a.t = Math.min(1, a.t + dt / 0.4);
+    const k = 1 - Math.pow(1 - a.t, 3);
+    camera.position.lerpVectors(a.from, fitPos.current, k);
+    camera.lookAt(0, 0, 0);
+    if (controls?.target) {
+      controls.target.lerp(new Vector3(0, 0, 0), k);
+      controls.update?.();
+    }
+    if (a.t >= 1) anim.current = null;
+  });
+
+  // Plain clicks on the board (moved under 6 px) -> the tile under the pointer.
+  const cb = useRef(onHexClick);
+  cb.current = onHexClick;
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  // Dev-only hook for scripted playtests (stripped from production builds)
+  if ((import.meta as any).env?.DEV) (window as any).__uniCam = { camera, el: gl.domElement };
+  useEffect(() => {
+    const el = gl.domElement;
+    let down: { x: number; y: number } | null = null;
+    let pointers = 0;
+    let multi = false;
+    const spacing = (() => {
+      const hs = board.hexes;
+      let s = Infinity;
+      for (let i = 1; i < hs.length; i++) s = Math.min(s, Math.hypot(hs[i].x - hs[0].x, hs[i].y - hs[0].y));
+      return Number.isFinite(s) ? s : 1.7;
+    })();
+    const onDown = (e: PointerEvent) => {
+      pointers++;
+      if (pointers > 1) multi = true; // a pinch is never a tap
+      down = e.button === 0 && !multi ? { x: e.clientX, y: e.clientY } : null;
+    };
+    const onUp = (e: PointerEvent) => {
+      pointers = Math.max(0, pointers - 1);
+      const wasMulti = multi;
+      if (pointers === 0) multi = false;
+      if (!down || wasMulti) return (down = null), undefined;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      down = null;
+      if (moved > 6) return;
+      const r = el.getBoundingClientRect();
+      // Phones: snap the tap to the nearest build target on screen
+      const sn = snapRef.current;
+      if (sn && sn.ids.length) {
+        let best = -1;
+        let bd = SNAP_PX;
+        for (let i = 0; i < sn.ids.length; i++) {
+          _snap.set(sn.pts[i * 3], sn.pts[i * 3 + 1], sn.pts[i * 3 + 2]).project(camera);
+          const d = Math.hypot(r.left + ((_snap.x + 1) / 2) * r.width - e.clientX, r.top + ((1 - _snap.y) / 2) * r.height - e.clientY);
+          if (d < bd) [best, bd] = [i, d];
+        }
+        if (best >= 0) sn.onPick(sn.ids[best]);
+        return;
+      }
+      if (!cb.current) return;
+      const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      const ray = new Raycaster();
+      ray.setFromCamera(ndc, camera);
+      const hit = new Vector3();
+      if (!ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -TOP), hit)) return;
+      let best = -1;
+      let bd = Infinity;
+      for (const h of board.hexes) {
+        const dd = Math.hypot(h.x - hit.x, h.y - hit.z);
+        if (dd < bd) [best, bd] = [h.id, dd];
+      }
+      if (best >= 0 && bd < spacing * 0.55) cb.current(best);
+    };
+    const onCancel = () => {
+      pointers = Math.max(0, pointers - 1);
+      if (pointers === 0) multi = false;
+      down = null;
+    };
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onCancel);
+    return () => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onCancel);
+    };
+  }, [gl, camera, board]);
   return null;
 }
 
-function Ocean() {
-  const ref = useRef<THREE.Mesh>(null);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.position.y = -0.06 + Math.sin(clock.elapsedTime * 0.8) * 0.015;
-  });
-  return (
-    <group>
-      <mesh ref={ref} receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[30, 64]} />
-        <meshStandardMaterial color="#CBB9FF" roughness={1} />
-      </mesh>
-      {/* Water ring with a sandy coast; the Accelerators sit out on the water */}
-      <mesh receiveShadow position={[0, -0.03, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-        <circleGeometry args={[6.1, 6]} />
-        <meshStandardMaterial color="#3A8FC9" roughness={0.6} />
-      </mesh>
-      <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-        <circleGeometry args={[4.75, 6]} />
-        <meshStandardMaterial color="#F1DFA8" roughness={1} />
-      </mesh>
-    </group>
-  );
+/**
+ * Who is building, for tinting markers in their seat colour. Pick doesn't carry it, so infer it:
+ * setup uses the snake queue; otherwise the owner whose pieces touch the most legal targets wins.
+ */
+function pickerOf(G: G, p: Pick): string | null {
+  if (G.stage === 'setupFunding' || G.stage === 'setupFeature') return G.setupQueue?.[G.setupIndex] ?? null;
+  const votes = new Map<string, number>();
+  const vote = (pid: string | undefined) => pid != null && votes.set(pid, (votes.get(pid) || 0) + 1);
+  const { vertices, edges } = G.board;
+  for (const id of p.ids) {
+    if (p.kind === 'vertex') {
+      const b = G.buildings[id];
+      if (b) {
+        vote(b.owner);
+        continue;
+      }
+      for (const e of vertices[id]?.edges || []) vote(G.features[e]);
+    } else if (p.kind === 'edge') {
+      for (const v of edges[id]?.v || []) {
+        vote(G.buildings[v]?.owner);
+        for (const e of vertices[v].edges) if (e !== id) vote(G.features[e]);
+      }
+    }
+  }
+  let best: string | null = null;
+  let n = 0;
+  for (const [pid, c] of votes) if (c > n) [best, n] = [pid, c];
+  return best;
 }
 
 export interface Board3DProps {
@@ -633,9 +244,19 @@ export interface Board3DProps {
   pick: Pick | null;
   fx: FxEvent[];
   autoRotate?: boolean;
+  /** Screen space the HUD covers (CSS px); the board is framed in what is left. */
+  inset?: BoardInset;
+  /** Change it to ease the camera back to the default framing. */
+  recenterKey?: number;
+  /** A plain click on a tile (legal target or not). */
+  onHexClick?: (hexId: number) => void;
+  /** Let the player orbit the board (off by default: the board stays put). */
+  rotate?: boolean;
+  /** Phones: taps snap to the nearest vertex/edge target and markers are drawn bigger. */
+  snap?: boolean;
 }
 
-export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
+export function Board3D({ G, pick, fx, autoRotate, inset, recenterKey, onHexClick, rotate = false, snap = false }: Board3DProps) {
   const { board } = G;
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const seenFx = useRef<number>(-1);
@@ -650,13 +271,46 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
     seenFx.current = G.fxSeq;
     const add: Floater[] = [];
     for (const e of fresh) {
+      if (e.type === 'steal') {
+        // a glitch where the Hack stands, after its hop has landed
+        const hx = board.hexes[G.hack];
+        if (hx) {
+          const at = hackSpot(hx, new Vector3());
+          window.setTimeout(() => spawnEffect('glitch', at.x, TOP, at.z), 560);
+        }
+        continue;
+      }
       if (e.type !== 'revenue') continue;
-      (e.data?.hits || []).forEach((h: any, i: number) => {
+      // One row of chips per producing tile (all earners side by side), tiles staggered one after another.
+      // (The rolled-number tile glow belongs to tiles.tsx.)
+      const hits: any[] = e.data?.hits || [];
+      const perHex = new Map<number, number>();
+      for (const h of hits) perHex.set(h.hex, (perHex.get(h.hex) || 0) + h.n);
+      const hexOrder = [...perHex.keys()];
+      const slot = new Map<number, number>();
+      hits.forEach((h: any, i: number) => {
         const hex = board.hexes[h.hex];
-        for (let k = 0; k < h.n; k++) add.push({ key: `${e.seq}-${i}-${k}`, x: hex.x + (k - (h.n - 1) / 2) * 0.25, z: hex.y, res: h.res, n: 1, delay: i * 0.08 + k * 0.1 });
+        const seat = G.players[h.pid];
+        const color = seat ? PLAYER_COLORS[seat.color].hex : undefined;
+        const total = perHex.get(h.hex)!;
+        const hi = hexOrder.indexOf(h.hex);
+        for (let k = 0; k < h.n; k++) {
+          const j = slot.get(h.hex) || 0;
+          slot.set(h.hex, j + 1);
+          add.push({
+            key: `${e.seq}-${i}-${k}`,
+            x: hex.x + (j - (total - 1) / 2) * 0.48,
+            z: hex.y + 0.12,
+            res: h.res,
+            n: 1,
+            delay: hi * 0.1 + j * 0.08,
+            color,
+            pid: h.pid,
+          });
+        }
       });
     }
-    if (add.length) setFloaters((f) => [...f, ...add]);
+    if (add.length) setFloaters((f) => [...f, ...add].slice(-40));
   }, [G.fxSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const edgeGeom = useMemo(
@@ -669,29 +323,72 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
     [board],
   );
 
+  // Pieces present when the board first mounts (resume, joining mid-game) or arriving in a bulk sync
+  // appear at rest; only pieces placed while watching get the drop / upgrade animation.
+  const seenPieces = useRef<Set<string> | null>(null);
+  const pieceKeys = [...Object.keys(G.features).map((e) => `f${e}`), ...Object.entries(G.buildings).map(([v, b]) => `b${v}${b.kind}`)];
+  const seen = seenPieces.current;
+  const freshCount = seen ? pieceKeys.reduce((n, k) => n + (seen.has(k) ? 0 : 1), 0) : 0;
+  const arrival = (key: string, kind: 'feature' | 'funding' | 'unicorn'): Arrival => {
+    if (!seen || seen.has(key) || freshCount > 4) return 'none';
+    return kind === 'unicorn' ? 'upgrade' : 'drop';
+  };
+  useEffect(() => {
+    if (!seenPieces.current) seenPieces.current = new Set();
+    for (const k of pieceKeys) seenPieces.current.add(k);
+  });
+
   const hexPick = pick?.kind === 'hex' ? pick : null;
   const vPick = pick?.kind === 'vertex' ? pick : null;
   const ePick = pick?.kind === 'edge' ? pick : null;
+  const pickColor = useMemo(() => {
+    const pid = vPick || ePick ? pickerOf(G, (vPick || ePick)!) : null;
+    const seat = pid != null ? G.players[pid] : undefined;
+    return seat ? PLAYER_COLORS[seat.color].hex : '#FFFFFF';
+  }, [pick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const snapTargets = useMemo<SnapTargets | null>(() => {
+    if (!snap || !(vPick || ePick)) return null;
+    const p = (vPick || ePick)!;
+    const pts = new Float32Array(p.ids.length * 3);
+    p.ids.forEach((id, i) => {
+      if (vPick) {
+        const v = board.vertices[id];
+        pts.set([v.x, TOP + 0.2, v.y], i * 3);
+      } else {
+        const g = edgeGeom[id];
+        pts.set([g.x, TOP + 0.08, g.z], i * 3);
+      }
+    });
+    return { ids: p.ids, pts, onPick: p.onPick };
+  }, [snap, pick, board, edgeGeom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true }}>
       <color attach="background" args={['#E4DAFF']} />
       <fog attach="fog" args={['#E4DAFF', 32, 60]} />
-      <CameraRig />
-      <ambientLight intensity={0.75} />
-      <hemisphereLight args={['#FFF4E8', '#9C88FF', 0.55]} />
+      <CameraRig G={G} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={snapTargets} />
+      <hemisphereLight args={['#FFF1DE', '#8E7CF0', 0.9]} />
+      <ambientLight intensity={0.18} />
+      {/* warm key (the only shadow caster) + cool fill from the opposite side */}
       <directionalLight
         castShadow
-        position={[5, 10, 4]}
-        intensity={1.5}
+        position={[6, 11, 5]}
+        intensity={2.1}
+        color="#FFE6C4"
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
-        shadow-camera-left={-7}
-        shadow-camera-right={7}
-        shadow-camera-top={7}
-        shadow-camera-bottom={-7}
-        shadow-bias={-0.0005}
+        shadow-camera-left={-7.5}
+        shadow-camera-right={7.5}
+        shadow-camera-top={7.5}
+        shadow-camera-bottom={-7.5}
+        shadow-camera-near={1}
+        shadow-camera-far={30}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.02}
+        shadow-radius={4}
       />
+      <directionalLight position={[-7, 6, -4]} intensity={0.55} color="#AFC2FF" />
       <Ocean />
       {board.hexes.map((h) => (
         <Tile
@@ -701,38 +398,16 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
           pickable={!!hexPick && hexPick.ids.includes(h.id)}
           selected={!!hexPick?.selected?.includes(h.id)}
           onPick={hexPick ? () => hexPick.onPick(h.id) : undefined}
+          rolled={!!G.dice && h.demand === G.dice[0] + G.dice[1] && G.hack !== h.id}
+          dimmed={!!hexPick && !hexPick.ids.includes(h.id)}
         />
       ))}
-      {board.ports.map((p) => {
-        const label = p.kind === 'any' ? '3:1' : '2:1';
-        const sub = p.kind === 'any' ? 'any' : p.kind === 'ip' ? 'IP' : p.kind[0].toUpperCase() + p.kind.slice(1);
-        const bg = p.kind === 'any' ? '#FFFFFF' : SECTOR_TOP[p.kind];
-        const va = board.vertices[p.vertices[0]];
-        const vb = board.vertices[p.vertices[1]];
-        return (
-          <group key={p.id}>
-            <sprite position={[p.x, 0.55, p.y]} scale={[0.9, 0.45, 1]}>
-              <spriteMaterial map={labelTexture(label, sub, bg)} />
-            </sprite>
-            {[va, vb].map((v, i) => {
-              const dx = p.x - v.x;
-              const dz = p.y - v.y;
-              const len = Math.hypot(dx, dz);
-              return (
-                <mesh key={i} position={[(p.x + v.x) / 2, 0.04, (p.y + v.y) / 2]} rotation={[0, -Math.atan2(dz, dx), 0]} receiveShadow>
-                  <boxGeometry args={[len, 0.05, 0.08]} />
-                  <meshStandardMaterial color="#B08A5A" />
-                </mesh>
-              );
-            })}
-          </group>
-        );
-      })}
+      <Harbors board={board} />
       {Object.entries(G.features).map(([eid, owner]) => {
         const g = edgeGeom[Number(eid)];
         const col = PLAYER_COLORS[G.players[owner].color].hex;
         return (
-          <DropIn key={`f${eid}`} position={[g.x, TOP, g.z]}>
+          <DropIn key={`f${eid}`} position={[g.x, TOP, g.z]} arrival={arrival(`f${eid}`, 'feature')}>
             <FeaturePiece color={col} len={g.len * 0.78} angle={g.angle} />
           </DropIn>
         );
@@ -741,7 +416,7 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
         const v = board.vertices[Number(vid)];
         const col = PLAYER_COLORS[G.players[b.owner].color].hex;
         return (
-          <DropIn key={`b${vid}${b.kind}`} position={[v.x, TOP, v.y]}>
+          <DropIn key={`b${vid}${b.kind}`} position={[v.x, TOP, v.y]} arrival={arrival(`b${vid}${b.kind}`, b.kind)} burstColor={col}>
             {b.kind === 'unicorn' ? <UnicornPiece color={col} /> : <FundingPiece color={col} />}
           </DropIn>
         );
@@ -749,21 +424,21 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
       <TheHack hex={board.hexes[G.hack]} />
       {vPick?.ids.map((id) => {
         const v = board.vertices[id];
-        return <VertexMarker key={`vm${id}`} x={v.x} z={v.y} kind={vPick.style} onPick={() => vPick.onPick(id)} />;
+        return <VertexMarker key={`vm${id}`} x={v.x} z={v.y} kind={vPick.style} color={pickColor} big={snap} onPick={snap ? undefined : () => vPick.onPick(id)} />;
       })}
       {ePick?.ids.map((id) => {
         const g = edgeGeom[id];
-        return <EdgeMarker key={`em${id}`} {...g} onPick={() => ePick.onPick(id)} />;
+        return <EdgeMarker key={`em${id}`} {...g} color={pickColor} big={snap} onPick={snap ? undefined : () => ePick.onPick(id)} />;
       })}
+      <Effects />
       {floaters.map((f) => (
         <FloaterSprite key={f.key} f={f} onDone={() => setFloaters((fs) => fs.filter((x) => x.key !== f.key))} />
       ))}
       <OrbitControls
         enablePan={false}
+        enableRotate={rotate}
         minPolarAngle={0.25}
         maxPolarAngle={1.05}
-        minDistance={7}
-        maxDistance={40}
         enableDamping
         dampingFactor={0.12}
         autoRotate={autoRotate}

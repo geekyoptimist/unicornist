@@ -213,7 +213,55 @@ export interface G {
   options: GameOptions;
   startedAt: number | null; // ms timestamp from the first client, for share card
   endedAt: number | null;
-  stats: Record<string, { trades: number; hacked: number; built: number }>;
+  stats: Record<string, PlayerStats>;
+}
+
+/**
+ * Per-player counters for the end screen and share card. Bookkeeping only: no rule reads them.
+ * Everything after `built` was added later, so saved games may lack it: read through `statsOf`.
+ */
+export interface PlayerStats {
+  trades: number; // B2B deals closed
+  hacked: number; // times a card was stolen from this player
+  built: number;
+  rolls?: number[]; // own dice totals, index = total
+  stolenBy?: Record<string, number>; // thief pid -> cards taken from this player
+  steals?: number; // cards this player stole
+  income?: number; // cards collected as Revenue
+  bestHaul?: number; // most Revenue cards from a single roll
+  burned?: number; // cards lost to Burn Rate
+  bankTrades?: number; // Open Market trades
+  rdBought?: number;
+  longestChain?: number; // longest Feature chain ever held
+  takeover?: number; // most cards from one Hostile Takeover
+  lastAt?: number; // latest quarter that ended with this player alone in last place
+  ledQuarters?: number; // quarters that ended with this player alone in the lead
+}
+
+export const newStats = (): Required<PlayerStats> => ({
+  trades: 0,
+  hacked: 0,
+  built: 0,
+  rolls: Array(13).fill(0),
+  stolenBy: {},
+  steals: 0,
+  income: 0,
+  bestHaul: 0,
+  burned: 0,
+  bankTrades: 0,
+  rdBought: 0,
+  longestChain: 0,
+  takeover: 0,
+  lastAt: 0,
+  ledQuarters: 0,
+});
+
+/** A player's stats with defaults for counters an older saved game doesn't have. */
+export function statsOf(G: Pick<G, 'stats'>, pid: string): Required<PlayerStats> {
+  const s = G.stats?.[pid];
+  const d = newStats();
+  if (!s) return d;
+  return { ...d, ...s, rolls: s.rolls ?? d.rolls, stolenBy: s.stolenBy ?? d.stolenBy } as Required<PlayerStats>;
 }
 
 export const emptyHand = (): Hand => ({ cash: 0, code: 0, talent: 0, users: 0, ip: 0 });

@@ -45,6 +45,11 @@ export const classicHints = () => {
 export const SPEEDS = [1, 2, 4] as const;
 export const getSpeed = () => {
   const n = Number(get('unicornist.speed'));
-  return (SPEEDS as readonly number[]).includes(n) ? n : 1;
+  // 1x for a first game, 2x by default after that; an explicit choice is remembered.
+  return (SPEEDS as readonly number[]).includes(n) ? n : gamesPlayed() >= 1 ? 2 : 1;
 };
 export const setSpeed = (n: number) => (set('unicornist.speed', String(n)), notify());
+
+// ---- auto-roll at the start of your quarter (off by default) ----
+export const getAutoRoll = () => get('unicornist.autoRoll') === '1';
+export const setAutoRoll = (on: boolean) => (set('unicornist.autoRoll', on ? '1' : '0'), notify());
