@@ -291,6 +291,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   useEffect(() => {
     if (G.dice) rolledAt.current = Date.now();
   }, [G.dice]);
+  // Online presence: a human seat whose browser has disconnected (bots play from the server)
+  const offline = (pid: string) => !!props.online && !G.players[pid]?.isBot && props.matchData?.find((m) => String(m.id) === pid)?.isConnected === false;
   // ---------- optional auto-roll at the start of your quarter (off by default, ⋯ menu) ----------
   const autoRoll = getAutoRoll();
   const autoRolled = useRef('');
@@ -972,6 +974,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
 
   return (
     <div className={`game ${isMyTurn ? 'my-turn' : ''} ${phone ? 'phone' : ''}`} style={{ ['--dock-h' as any]: `${dockH}px` }}>
+      {props.online && props.isConnected === false && <div className="net-banner" role="status">Reconnecting to the room…</div>}
       <div className="board-wrap">
         <Board3D G={G} pick={pick} fx={G.fx} inset={inset} recenterKey={recenterKey} onHexClick={onHexClick} snap={phone || isTouch} />
       </div>
@@ -1089,7 +1092,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
             <div
               key={pid}
               data-pid={pid}
-              className={`player ${ctx.currentPlayer === pid ? 'active' : ''} ${pid === me ? 'me' : ''} ${chipOpen === pid ? 'open' : ''}`}
+              className={`player ${ctx.currentPlayer === pid ? 'active' : ''} ${pid === me ? 'me' : ''} ${chipOpen === pid ? 'open' : ''} ${offline(pid) ? 'offline' : ''}`}
+              title={offline(pid) ? `${p.name} is offline. The quarter clock keeps the game moving.` : undefined}
               style={{ ['--pc' as any]: col.hex, ['--pt' as any]: col.text }}
               onClick={phone ? () => setChipOpen(chipOpen === pid ? null : pid) : undefined}
             >

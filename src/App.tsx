@@ -13,7 +13,7 @@ import { FounderBadge } from './ui/FounderBadge';
 import { startBots } from './bots/runner';
 import { getSpeed } from './ui/prefs';
 import { RulesModal } from './ui/Rules';
-import { PLAYER_COLORS } from './ui/theme';
+import { PLAYER_COLORS, money } from './ui/theme';
 import { sfx } from './ui/sound';
 
 const SERVER = (import.meta as any).env?.VITE_SERVER_URL || (location.protocol.startsWith('http') ? location.origin : '');
@@ -186,8 +186,10 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         }
       }
       const { matchID } = created;
-      const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: '0', playerName: myName });
-      store(`uni-room-${matchID}`, { playerID: '0', credentials: j.playerCredentials, name: myName });
+      // Online, "You" would read as second person to everyone else ("You roll 8"), so a blank name becomes Host
+      const hostName = name.trim() || 'Host';
+      const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: '0', playerName: hostName });
+      store(`uni-room-${matchID}`, { playerID: '0', credentials: j.playerCredentials, name: hostName });
       onRoom(matchID);
     } catch (e: any) {
       setErr("Couldn't reach the game server. Try again in a moment, or play solo.");
@@ -336,29 +338,39 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
   const [match, setMatch] = useState<any>(null);
   const [name, setName] = useState<string>(store<string>('uni-name') || '');
   const [err, setErr] = useState('');
+  const [gone, setGone] = useState(false);
+  const [watch, setWatch] = useState(false);
   const lobby = useMemo(() => new LobbyClient({ server: SERVER }), []);
 
   useEffect(() => {
-    if (creds) return;
+    if (creds || gone) return;
     let live = true;
     const load = () =>
       lobby
         .getMatch(GAME_NAME, matchID)
-        .then((m) => live && setMatch(m))
-        .catch(() => live && setErr('This room does not exist or the server is asleep. Try again in a few seconds.'));
+        .then((m) => {
+          if (!live) return;
+          setMatch(m);
+          setErr('');
+        })
+        .catch((e: any) => {
+          if (!live) return;
+          if (/404/.test(String(e?.message))) setGone(true);
+          else setErr('Waking up the game server (free hosting naps when idle). This page retries on its own…');
+        });
     load();
     const iv = setInterval(load, 3000);
     return () => {
       live = false;
       clearInterval(iv);
     };
-  }, [creds, matchID, lobby]);
+  }, [creds, matchID, lobby, gone]);
 
   const join = async () => {
     const free = match?.players?.find((p: any) => !p.name);
     if (!free) return setErr('This room is full.');
     try {
-      const nm = name.trim() || 'Founder';
+      const nm = name.trim() || `Founder ${Number(free.id) + 1}`;
       store('uni-name', name.trim());
       const j = await lobby.joinMatch(GAME_NAME, matchID, { playerID: String(free.id), playerName: nm });
       const c = { playerID: String(free.id), credentials: j.playerCredentials, name: nm };
@@ -369,6 +381,24 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
     }
   };
 
+  if (!creds && watch) return <OnlineGame matchID={matchID} creds={null} onExit={onExit} />;
+  const full = !!match && match.players.every((p: any) => p.name);
+  if (!creds && gone) {
+    return (
+      <div className="home">
+        <div className="hero-board" aria-hidden>
+          <HeroBoard />
+        </div>
+        <main className="home-panel narrow">
+          <h1 className="title small">This room has closed</h1>
+          <p className="tagline">The link is old, or the game server restarted (rooms don't survive a restart yet). Start a new room and send your friends the new link.</p>
+          <button className="btn primary big wide" onClick={onExit}>
+            New game
+          </button>
+        </main>
+      </div>
+    );
+  }
   if (!creds) {
     return (
       <div className="home">
@@ -385,13 +415,24 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
               ))}
             </ul>
           )}
-          <label className="field">
-            <span>Your founder name</span>
-            <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
-          </label>
-          <button className="btn primary big wide" onClick={join} disabled={!match}>
-            Join the room
-          </button>
+          {full ? (
+            <>
+              <p className="muted">Every seat is taken{match.players.some((p: any) => p.data?.bot) ? ' and the game has started' : ''}. You can still watch.</p>
+              <button className="btn primary big wide" onClick={() => setWatch(true)}>
+                Watch the game
+              </button>
+            </>
+          ) : (
+            <>
+              <label className="field">
+                <span>Your founder name</span>
+                <input value={name} maxLength={18} placeholder="e.g. Ada" onChange={(e) => setName(e.target.value)} />
+              </label>
+              <button className="btn primary big wide" onClick={join} disabled={!match}>
+                Join the room
+              </button>
+            </>
+          )}
           {err && <p className="err">{err}</p>}
           <button className="link" onClick={onExit}>
             Back
@@ -414,7 +455,7 @@ function stopRoomBots(matchID: string) {
   delete roomBots[matchID];
 }
 
-function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCreds; onExit: () => void }) {
+function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCreds | null; onExit: () => void }) {
   const ClientC = useMemo(
     () =>
       Client({
@@ -428,14 +469,14 @@ function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCr
   );
   // Host runs bots for bot seats (restored after a refresh), and stops them on leaving the room
   useEffect(() => {
-    if (creds.playerID === '0') {
+    if (creds?.playerID === '0') {
       const bots = store<{ playerID: string; credentials: string }[]>(`uni-bots-${matchID}`);
       if (bots?.length) startRoomBots(matchID, bots, store<number>(`uni-size-${matchID}`) || 4);
     }
     return () => stopRoomBots(matchID);
-  }, [matchID, creds.playerID]);
+  }, [matchID, creds?.playerID]);
   const invite = `${location.origin}${location.pathname}#/room/${matchID}`;
-  return <ClientC matchID={matchID} playerID={creds.playerID} credentials={creds.credentials} onExit={onExit} online inviteUrl={invite} />;
+  return <ClientC matchID={matchID} playerID={creds?.playerID} credentials={creds?.credentials} onExit={onExit} online inviteUrl={invite} />;
 }
 
 function RoomLobby(props: BoardProps<G> & ExtraProps) {
@@ -445,6 +486,43 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
   const [picked, setPicked] = useState<string[]>(['jobs', 'zuckerberg', 'musk']);
   const host = playerID === '0';
   const seats = matchData || [];
+  // After a server restart the room comes back empty: our own seat has no name any more
+  const mine = seats.find((s: any) => String(s.id) === playerID);
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (!playerID || mine?.name) return setLost(false);
+    const t = setTimeout(() => setLost(true), 5000);
+    return () => clearTimeout(t);
+  }, [playerID, mine?.name]);
+  const leave = async () => {
+    // Free the seat (before the game starts), so the host doesn't start with a ghost player
+    try {
+      if (playerID && props.credentials && matchID) await new LobbyClient({ server: SERVER }).leaveMatch(GAME_NAME, matchID, { playerID, credentials: props.credentials });
+    } catch {
+      /* already gone */
+    }
+    try {
+      localStorage.removeItem(`uni-room-${matchID}`);
+    } catch {
+      /* private mode */
+    }
+    onExit();
+  };
+  const o = props.G.options;
+  const settings = [`${money(o.target)} to IPO`, o.turnSeconds ? `${o.turnSeconds}s quarter clock` : 'no clock', o.friendlyHack ? '"Too small to hack" on' : 'classic Hack', o.balancedDice ? 'balanced dice' : null].filter(Boolean).join(' · ');
+  if (lost) {
+    return (
+      <div className="home">
+        <main className="home-panel narrow">
+          <h1 className="title small">This room has closed</h1>
+          <p className="tagline">The game server restarted, and rooms don't survive a restart yet. Start a new room and send your friends the new link.</p>
+          <button className="btn primary big wide" onClick={leave}>
+            New game
+          </button>
+        </main>
+      </div>
+    );
+  }
 
   const start = async () => {
     setStarting(true);
@@ -504,6 +582,7 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
             {copied ? 'Copied' : 'Copy link'}
           </button>
         </div>
+        <p className="muted room-settings">{settings}</p>
         <ul className="seat-list">
           {seats.map((s: any) => (
             <li key={s.id} style={{ ['--pc' as any]: PLAYER_COLORS[s.id % 4].hex }}>
@@ -528,7 +607,7 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
         ) : (
           <p className="waiting">Waiting for the host to start…</p>
         )}
-        <button className="link" onClick={onExit}>
+        <button className="link" onClick={leave}>
           Leave room
         </button>
       </main>
