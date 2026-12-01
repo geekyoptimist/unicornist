@@ -80,6 +80,14 @@ export const newMemory = (): BotMemory => ({
 
 const DEFAULT_PERSONA = PERSONA_BY_ID['musk'];
 
+/** A trade where the bot pays `pay` to get `get` is no worse than the Open Market and at most 1 card uneven. */
+function fairDeal(G: G, pid: string, pay: Hand, get: Hand): boolean {
+  const payN = handSize(pay);
+  const getN = Math.max(1, handSize(get));
+  if (payN > handSize(get) + 1) return false;
+  return !RESOURCES.some((r) => pay[r] > 0 && pay[r] >= bankRate(G, pid, r) * getN);
+}
+
 function persona(G: G, pid: string): Persona {
   return PERSONA_BY_ID[G.players[pid].persona || ''] || DEFAULT_PERSONA;
 }
@@ -219,7 +227,7 @@ function needValues(G: G, pid: string, per: Persona, goal: Goal): Record<Resourc
     v += deficit * 2.2;
     v -= Math.min(surplus, 4) * 0.35;
     v += prod[r] === 0 ? 0.4 : prod[r] < 3 ? 0.2 : 0;
-    out[r] = Math.max(0.1, v);
+    out[r] = Math.max(0.45, v); // a spare card is still worth about a quarter of a needed one (the bank rate)
   }
   return out;
 }
@@ -332,7 +340,8 @@ export function botStep(G: G, ctx: Ctx, pid: string, mem: BotMemory, rand: () =>
       const canPay = canAfford(me.hand, o.want);
       const gain = handValue(o.give, vals) - handValue(o.want, vals);
       const threat = publicValuation(G, o.from) >= G.options.target - 2;
-      if (canPay && !threat && gain > 0.15 * (1.75 - per.generosity)) return { move: 'respondOffer', args: [o.id, true] };
+      // Never pay more than the Open Market would charge, and never more than 1 extra card.
+      if (canPay && !threat && fairDeal(G, pid, o.want, o.give) && gain > 0.15 * (1.75 - per.generosity)) return { move: 'respondOffer', args: [o.id, true] };
       // Maybe counter: offer what they want, ask for something we need more
       if (canPay && !threat && !mem.countered[o.id] && rand() < per.tradeEagerness * (0.3 + 0.4 * per.stubbornness)) {
         mem.countered[o.id] = true;
@@ -448,7 +457,7 @@ function mainStep(G: G, pid: string, per: Persona, mem: BotMemory, rand: () => n
       for (const c of counters) {
         // they give c.give, we give c.want
         const gain = handValue(c.give, vals) - handValue(c.want, vals);
-        if (gain > per.stubbornness * 0.5 && canAfford(hand, c.want) && publicValuation(G, c.from) < G.options.target - 2) {
+        if (fairDeal(G, pid, c.want, c.give) && gain > per.stubbornness * 0.5 && canAfford(hand, c.want) && publicValuation(G, c.from) < G.options.target - 2) {
           mem.waitingOffer = null;
           return { move: 'acceptOffer', args: [c.id] };
         }

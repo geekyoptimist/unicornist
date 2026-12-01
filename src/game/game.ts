@@ -549,7 +549,9 @@ export const Unicornist: Game<G, any, SetupData> = {
       checkWin(G, playerID);
     },
 
-    buyRD: ({ G, ctx, playerID }: MoveCtx) => {
+    buyRD: {
+      // Reads the hidden deck, so it must run on the server only.
+      move: ({ G, ctx, playerID }: MoveCtx) => {
       if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
       const p = G.players[playerID];
       if (!G.deck.length || !canAfford(p.hand, COSTS.rd)) return INVALID_MOVE;
@@ -561,6 +563,8 @@ export const Unicornist: Game<G, any, SetupData> = {
       log(G, playerID, `${says(G, playerID, 'funds', 'fund')} an R&D project.`, 'rd');
       fx(G, { type: 'rd', pid: playerID, data: { bought: true } });
       checkWin(G, playerID);
+      },
+      client: false,
     },
 
     playRD: {
@@ -674,6 +678,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       const g = normHand(give);
       const w = normHand(want);
       if (handSize(g) < 1 || handSize(w) < 1 || !canAfford(G.players[playerID].hand, g)) return INVALID_MOVE;
+      if (RESOURCES.some((r) => g[r] > 0 && w[r] > 0)) return INVALID_MOVE;
       G.offers = G.offers.filter((x) => !(x.from === playerID && x.counterTo === offerId));
       base.responses[playerID] = 'decline';
       const id = G.nextOfferId++;
@@ -756,7 +761,11 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (pid === playerID || G.winner) players[pid] = { ...p, handCount };
       else players[pid] = { ...p, handCount, hand: emptyHand(), rd: p.rd.map(() => ({ type: 'hidden' as any, bought: 0 })) };
     }
-    return { ...G, players, deck: G.deck.map(() => 'hidden' as any), diceDeck: [] };
+    // Only the thief and the victim learn which card a steal took.
+    const fx = G.fx.map((e) =>
+      e.type === 'steal' && !G.winner && playerID !== e.pid && playerID !== e.data?.victim ? { ...e, data: { victim: e.data?.victim } } : e,
+    );
+    return { ...G, players, fx, deck: G.deck.map(() => 'hidden' as any), diceDeck: [] };
   },
 };
 
