@@ -1,233 +1,177 @@
 import { useFrame } from '@react-three/fiber';
 import { memo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import type { Hex, SectorType } from '../../game/types';
-import { INK, SECTOR_COLOR, SECTOR_DARK, SECTOR_TOP } from '../theme';
-import { TILE_H, TOP, iconTexture, seeded, tokenTexture } from './common';
+import type { Hex } from '../../game/types';
+import { INK } from '../theme';
+import { TOP, iconTexture, leaseTexture, tokenTexture } from './common';
+import { ICON_POS, LEASE_SIGN, hackedTerrainMaterial, terrainMaterial, tileGeometry, uTime } from './terrain';
 
-const iconAt = (i: number): [number, number] => [Math.cos((i / 6) * Math.PI * 2 + 0.5) * 0.6, Math.sin((i / 6) * Math.PI * 2 + 0.5) * 0.6];
-const ICON_SPOT: Record<SectorType, [number, number]> = {
-  cash: iconAt(3),
-  talent: iconAt(5),
-  ip: iconAt(3),
-  code: iconAt(4),
-  users: iconAt(4),
-  saturated: [0, 0],
-};
+// ---------- shared token geometry/materials (module singletons) ----------
 
-export const Prop = memo(function Prop({ hex }: { hex: Hex }) {
-  const r = seeded(hex.id + 11);
-  const spots = [0, 1, 2, 3, 4, 5].map((i) => {
-    const a = (i / 6) * Math.PI * 2 + 0.5;
-    return [Math.cos(a) * 0.56, Math.sin(a) * 0.56] as [number, number];
-  });
-  const pick = (k: number) => spots.filter((_, i) => i % 2 === k % 2).slice(0, 3);
-  const c = SECTOR_COLOR[hex.sector];
-  switch (hex.sector) {
-    case 'cash':
-      // Grain-gold coin stacks
-      return (
-        <group>
-          {pick(0).map(([x, z], i) => {
-            const n = 2 + Math.floor(r() * 3);
-            return (
-              <group key={i} position={[x, TOP, z]}>
-                {Array.from({ length: n }).map((_, k) => (
-                  <mesh key={k} castShadow position={[(k % 2) * 0.015, 0.03 + k * 0.055, 0]}>
-                    <cylinderGeometry args={[0.11, 0.11, 0.05, 14]} />
-                    <meshStandardMaterial color={k % 2 ? '#F6C653' : '#E9A91C'} roughness={0.35} metalness={0.25} />
-                  </mesh>
-                ))}
-              </group>
-            );
-          })}
-        </group>
-      );
-    case 'code':
-      // Stacked code bricks
-      return (
-        <group>
-          {pick(1).map(([x, z], i) => (
-            <group key={i} position={[x, TOP, z]} rotation={[0, r() * Math.PI, 0]}>
-              {[
-                [-0.07, 0.04, 0],
-                [0.07, 0.04, 0],
-                [0, 0.12, 0],
-              ].map(([bx, by, bz], k) => (
-                <group key={k} position={[bx, by, bz]}>
-                  <mesh castShadow>
-                    <boxGeometry args={[0.13, 0.08, 0.1]} />
-                    <meshStandardMaterial color={k === 2 ? '#B84A33' : '#A8442F'} roughness={0.8} />
-                  </mesh>
-                  <mesh position={[0, 0, 0.051]}>
-                    <planeGeometry args={[0.07, 0.018]} />
-                    <meshBasicMaterial color="#FFE1D6" />
-                  </mesh>
-                </group>
-              ))}
-            </group>
-          ))}
-        </group>
-      );
-    case 'talent':
-      return (
-        <group>
-          {pick(0).map(([x, z], i) => (
-            <group key={i} position={[x, TOP, z]}>
-              <mesh castShadow position={[0, 0.06, 0]}>
-                <cylinderGeometry args={[0.03, 0.03, 0.12, 5]} />
-                <meshStandardMaterial color="#7A4B21" />
-              </mesh>
-              <mesh castShadow position={[0, 0.22, 0]}>
-                <coneGeometry args={[0.13, 0.28, 6]} />
-                <meshStandardMaterial color="#3E9B4F" flatShading />
-              </mesh>
-            </group>
-          ))}
-          <mesh castShadow position={[spots[1][0], TOP + 0.08, spots[1][1]]}>
-            <boxGeometry args={[0.22, 0.16, 0.14]} />
-            <meshStandardMaterial color="#FFF3D6" />
-          </mesh>
-        </group>
-      );
-    case 'users':
-      return (
-        <group>
-          {pick(1).map(([x, z], i) => (
-            <Bobber key={i} phase={i * 1.7 + hex.id}>
-              <mesh castShadow position={[x, TOP + 0.2, z]}>
-                <icosahedronGeometry args={[0.1 + r() * 0.04, 0]} />
-                <meshStandardMaterial color="#FFFFFF" flatShading />
-              </mesh>
-            </Bobber>
-          ))}
-        </group>
-      );
-    case 'ip':
-      return (
-        <group>
-          {pick(0).map(([x, z], i) => (
-            <group key={i} position={[x, TOP, z]}>
-              <mesh castShadow position={[0, 0.09, 0]}>
-                <coneGeometry args={[0.13, 0.2, 5]} />
-                <meshStandardMaterial color="#6F7F8C" roughness={0.7} flatShading />
-              </mesh>
-              <mesh castShadow position={[0, 0.22, 0]}>
-                <octahedronGeometry args={[0.07, 0]} />
-                <meshStandardMaterial color="#DCE3E8" emissive="#FFD84D" emissiveIntensity={0.35} roughness={0.2} flatShading />
-              </mesh>
-              <mesh position={[0, 0.06, 0]}>
-                <coneGeometry args={[0.09, 0.1, 5]} />
-                <meshStandardMaterial color="#5D6D7A" roughness={0.8} flatShading />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      );
-    case 'saturated':
-      return (
-        <group>
-          {Array.from({ length: 14 }).map((_, i) => {
-            const a = r() * Math.PI * 2;
-            const d = 0.25 + r() * 0.45;
-            const h = 0.05 + r() * 0.1;
-            return (
-              <mesh key={i} castShadow position={[Math.cos(a) * d, TOP + h / 2, Math.sin(a) * d]}>
-                <boxGeometry args={[0.09, h, 0.09]} />
-                <meshStandardMaterial color={['#B8AE9F', '#A39887', '#C9BFB0'][i % 3]} />
-              </mesh>
-            );
-          })}
-        </group>
-      );
+const TOKEN_R = 0.36;
+const TOKEN_H = 0.075;
+/** Beveled disc rim; the textured face sits on top. */
+const tokenRimGeo = new THREE.LatheGeometry(
+  [
+    new THREE.Vector2(0.0, 0),
+    new THREE.Vector2(TOKEN_R - 0.02, 0),
+    new THREE.Vector2(TOKEN_R + 0.008, 0.02),
+    new THREE.Vector2(TOKEN_R + 0.008, TOKEN_H - 0.025),
+    new THREE.Vector2(TOKEN_R - 0.012, TOKEN_H),
+    new THREE.Vector2(0.0, TOKEN_H),
+  ],
+  40,
+);
+const tokenRimMat = new THREE.MeshStandardMaterial({ color: INK, roughness: 0.55 });
+const tokenFaceGeo = new THREE.CircleGeometry(TOKEN_R - 0.012, 48).rotateX(-Math.PI / 2);
+const tokenFaceMats = new Map<number, THREE.Material>();
+function tokenFaceMat(n: number) {
+  let m = tokenFaceMats.get(n);
+  if (!m) {
+    const t = tokenTexture(n);
+    m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.7, emissive: '#FFFFFF', emissiveMap: t, emissiveIntensity: 0.28 });
+    tokenFaceMats.set(n, m);
   }
-});
-
-export function Bobber({ children, phase }: { children: React.ReactNode; phase: number }) {
-  const ref = useRef<THREE.Group>(null);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.position.y = Math.sin(clock.elapsedTime * 1.6 + phase) * 0.04;
-  });
-  return <group ref={ref}>{children}</group>;
+  return m;
 }
 
-export function Tile({ hex, pickable, selected, onPick, hacked }: { hex: Hex; pickable: boolean; selected: boolean; onPick?: () => void; hacked: boolean }) {
-  const [hover, setHover] = useState(false);
-  const lift = useRef(0);
-  const ref = useRef<THREE.Group>(null);
-  useFrame((_, dt) => {
-    const target = pickable ? (hover ? 0.12 : 0.05) : 0;
-    lift.current += (target - lift.current) * Math.min(1, dt * 10);
-    if (ref.current) ref.current.position.y = lift.current;
+const iconMats = new Map<string, THREE.SpriteMaterial>();
+function iconMat(sector: Hex['sector']) {
+  let m = iconMats.get(sector);
+  if (!m) {
+    m = new THREE.SpriteMaterial({ map: iconTexture(sector), depthWrite: false });
+    iconMats.set(sector, m);
+  }
+  return m;
+}
+
+const leaseGeo = new THREE.BoxGeometry(0.5, 0.25, 0.03);
+const leaseMats = (() => {
+  const side = new THREE.MeshStandardMaterial({ color: '#8A5A2B', roughness: 0.8 });
+  let face: THREE.Material | null = null;
+  return () => {
+    if (!face) face = new THREE.MeshStandardMaterial({ map: leaseTexture(), roughness: 0.7 });
+    return [side, side, side, side, face, side];
+  };
+})();
+
+// ---------- state overlays ----------
+
+const hexRingGeo = (inner: number, outer: number) => new THREE.RingGeometry(inner, outer, 6, 1, Math.PI / 6).rotateX(-Math.PI / 2);
+const pickRingGeo = hexRingGeo(0.84, 0.97);
+const pickFillGeo = new THREE.CircleGeometry(0.93, 6, Math.PI / 6).rotateX(-Math.PI / 2);
+const hackRingGeo = hexRingGeo(0.88, 0.97);
+const hitGeo = new THREE.CylinderGeometry(1, 1, TOP + 0.4, 6).translate(0, (TOP + 0.4) / 2, 0);
+const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+/** Vertical fade used by the pick beacon's walls. */
+const beaconAlpha = (() => {
+  const c = document.createElement('canvas');
+  c.width = 4;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0, '#000');
+  grad.addColorStop(0.7, '#555');
+  grad.addColorStop(1, '#FFF');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 4, 64);
+  return new THREE.CanvasTexture(c);
+})();
+const beaconGeo = new THREE.CylinderGeometry(0.96, 0.96, 0.42, 6, 1, true).translate(0, 0.21, 0);
+
+function PickOverlay({ hover, selected }: { hover: boolean; selected: boolean }) {
+  const ring = useRef<THREE.MeshBasicMaterial>(null);
+  const wall = useRef<THREE.MeshBasicMaterial>(null);
+  const fill = useRef<THREE.MeshBasicMaterial>(null);
+  useFrame(() => {
+    const k = 0.5 + 0.5 * Math.sin(uTime.value * 4.5);
+    if (ring.current) ring.current.opacity = hover || selected ? 1 : 0.7 + 0.3 * k;
+    if (wall.current) wall.current.opacity = hover || selected ? 0.75 : 0.3 + 0.35 * k;
+    if (fill.current) fill.current.opacity = hover ? 0.28 : selected ? 0.22 : 0;
   });
-  const top = SECTOR_TOP[hex.sector];
+  const col = hover || selected ? '#FFE94D' : '#FFFFFF';
   return (
-    <group position={[hex.x, 0, hex.y]}>
-      <group ref={ref}>
-        <mesh
-          castShadow
-          receiveShadow
-          position={[0, TILE_H / 2, 0]}
-          onPointerOver={(e) => {
-            if (!pickable) return;
-            e.stopPropagation();
-            setHover(true);
-            document.body.style.cursor = 'pointer';
-          }}
-          onPointerOut={() => {
-            setHover(false);
-            document.body.style.cursor = '';
-          }}
-          onClick={(e) => {
-            if (!pickable || !onPick) return;
-            e.stopPropagation();
-            onPick();
-          }}
-        >
-          <cylinderGeometry args={[0.97, 1, TILE_H, 6]} />
-          <meshStandardMaterial color={SECTOR_DARK[hex.sector]} roughness={0.85} />
-        </mesh>
-        <mesh receiveShadow position={[0, TILE_H + 0.001, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-          <circleGeometry args={[0.92, 6]} />
-          <meshStandardMaterial color={selected ? '#FFF27A' : top} roughness={0.9} />
-        </mesh>
-        <Prop hex={hex} />
-        <sprite position={[ICON_SPOT[hex.sector][0], TOP + 0.24, ICON_SPOT[hex.sector][1]]} scale={[0.42, 0.42, 1]}>
-          <spriteMaterial map={iconTexture(hex.sector)} depthWrite={false} />
-        </sprite>
-        {hex.demand != null && (
-          <group position={[0, TOP, 0]}>
-            <mesh position={[0, 0.025, 0]} castShadow>
-              <cylinderGeometry args={[0.31, 0.31, 0.05, 32]} />
-              <meshStandardMaterial color={INK} />
-            </mesh>
-            <mesh position={[0, 0.052, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <circleGeometry args={[0.3, 32]} />
-              <meshStandardMaterial map={tokenTexture(hex.demand)} roughness={0.8} />
-            </mesh>
-          </group>
-        )}
-        {pickable && (
-          <mesh position={[0, TOP + 0.08, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-            <ringGeometry args={[0.8, 0.9, 6]} />
-            <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} transparent opacity={0.9} />
-          </mesh>
-        )}
-        {hacked && <HackGlitchTint />}
-      </group>
+    <group position={[0, TOP, 0]}>
+      <mesh geometry={pickRingGeo} position={[0, 0.03, 0]} renderOrder={2}>
+        <meshBasicMaterial ref={ring} color={col} transparent depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh geometry={beaconGeo} position={[0, -0.04, 0]} renderOrder={2}>
+        <meshBasicMaterial ref={wall} color={col} alphaMap={beaconAlpha} transparent depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+      </mesh>
+      <mesh geometry={pickFillGeo} position={[0, 0.02, 0]} renderOrder={1}>
+        <meshBasicMaterial ref={fill} color={col} transparent depthWrite={false} toneMapped={false} />
+      </mesh>
     </group>
   );
 }
 
-export function HackGlitchTint() {
+function HackOverlay() {
   const ref = useRef<THREE.MeshBasicMaterial>(null);
-  useFrame(({ clock }) => {
-    if (ref.current) ref.current.opacity = 0.25 + 0.15 * Math.abs(Math.sin(clock.elapsedTime * 7)) * (Math.random() > 0.9 ? 2 : 1);
+  useFrame(() => {
+    const t = uTime.value;
+    // flicker: mostly steady, occasional stutter
+    if (ref.current) ref.current.opacity = 0.65 + 0.3 * Math.sin(t * 9) * (Math.sin(t * 23.7) > 0.6 ? 1.5 : 0.4);
   });
   return (
-    <mesh position={[0, TOP + 0.005, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-      <circleGeometry args={[0.95, 6]} />
-      <meshBasicMaterial ref={ref} color="#1D1640" transparent opacity={0.3} />
+    <mesh geometry={hackRingGeo} position={[0, TOP + 0.012, 0]}>
+      <meshBasicMaterial ref={ref} color="#FF2E63" transparent depthWrite={false} toneMapped={false} />
     </mesh>
   );
 }
+
+// ---------- tile ----------
+
+export const Tile = memo(function Tile({ hex, pickable, selected, onPick, hacked }: { hex: Hex; pickable: boolean; selected: boolean; onPick?: () => void; hacked: boolean }) {
+  // TEMP-DEV
+  if (/pickall/.test(location.search)) { pickable = hex.id % 3 === 0; selected = hex.id === 4; if (hex.id === 9) onPick = () => {}; }
+  const [hover, setHover] = useState(false);
+  const lift = useRef(0);
+  const ref = useRef<THREE.Group>(null);
+  useFrame((_, dt) => {
+    const target = pickable ? (hover ? 0.16 : 0.07) : 0;
+    if (Math.abs(target - lift.current) < 1e-4) return;
+    lift.current += (target - lift.current) * Math.min(1, dt * 10);
+    if (ref.current) ref.current.position.y = lift.current;
+  });
+  const geo = tileGeometry(hex.sector, hex.id);
+  const interactive = pickable && !!onPick;
+  return (
+    <group position={[hex.x, 0, hex.y]}>
+      <group ref={ref}>
+        <mesh geometry={geo} material={hacked ? hackedTerrainMaterial : terrainMaterial} castShadow receiveShadow />
+        {interactive && (
+          <mesh
+            geometry={hitGeo}
+            material={hitMat}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              setHover(true);
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={() => {
+              setHover(false);
+              document.body.style.cursor = '';
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPick!();
+            }}
+          />
+        )}
+        {hex.sector === 'saturated' && (
+          <mesh geometry={leaseGeo} material={leaseMats()} position={[LEASE_SIGN[0], TOP + 0.3, LEASE_SIGN[1] + 0.025]} rotation={[-0.15, 0.35, 0.03]} castShadow />
+        )}
+        {hex.sector !== 'saturated' && <sprite material={iconMat(hex.sector)} position={[ICON_POS[0], TOP + 0.24, ICON_POS[1]]} scale={[0.34, 0.34, 1]} />}
+        {hex.demand != null && (
+          <group position={[0, TOP + 0.012, 0]}>
+            <mesh geometry={tokenRimGeo} material={tokenRimMat} castShadow />
+            <mesh geometry={tokenFaceGeo} material={tokenFaceMat(hex.demand)} position={[0, TOKEN_H + 0.001, 0]} />
+          </group>
+        )}
+        {(pickable || selected) && <PickOverlay hover={hover && pickable} selected={selected} />}
+        {hacked && <HackOverlay />}
+      </group>
+    </group>
+  );
+});

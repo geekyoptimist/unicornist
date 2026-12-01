@@ -1,83 +1,170 @@
 import { ThreeEvent, useFrame } from '@react-three/fiber';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { INK } from '../theme';
 import { TOP } from './common';
+import { REDUCED_MOTION } from './motion';
+import { FUNDING, HORN_Y, ROAD, ROAD_LEN, ROAD_R, UNICORN, hornGeom } from './pieces';
 
-export function VertexMarker({ x, z, onPick, kind }: { x: number; z: number; onPick: () => void; kind?: 'funding' | 'unicorn' }) {
-  const ref = useRef<THREE.Group>(null);
+// Build targets. Calm by default (a soft breathing ring in the builder's colour, all in sync),
+// obvious on hover (a ghost of the piece you'd build), and with big invisible hit areas for fingers.
+
+// ---------- shared geometry ----------
+
+const discGeom = new THREE.CircleGeometry(0.12, 28).rotateX(-Math.PI / 2);
+const ringGeom = new THREE.RingGeometry(0.12, 0.185, 32).rotateX(-Math.PI / 2);
+const inkRingGeom = new THREE.RingGeometry(0.185, 0.215, 32).rotateX(-Math.PI / 2);
+const haloGeom = new THREE.RingGeometry(0.88, 1, 32).rotateX(-Math.PI / 2);
+const baseRingGeom = new THREE.RingGeometry(0.27, 0.34, 36).rotateX(-Math.PI / 2);
+const baseInkGeom = new THREE.RingGeometry(0.34, 0.37, 36).rotateX(-Math.PI / 2);
+const vHitGeom = new THREE.CylinderGeometry(0.4, 0.4, 0.7, 10);
+const eHitGeom = new THREE.BoxGeometry(0.62, 0.45, 0.4);
+const roadOutline = new THREE.CapsuleGeometry(ROAD_R + 0.03, ROAD_LEN - 2 * ROAD_R + 0.03, 3, 8).rotateZ(Math.PI / 2);
+
+// ---------- shared materials (one set per builder colour, pulsed once per frame) ----------
+
+const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+const whiteMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.92, depthWrite: false });
+const inkMat = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.55, depthWrite: false });
+const hoverMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', depthWrite: false, transparent: true, opacity: 1 });
+const hoverOutlineMat = new THREE.MeshBasicMaterial({ color: '#FFF27A', side: THREE.BackSide, depthWrite: false });
+const outlineMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF', side: THREE.BackSide, transparent: true, opacity: 0.85, depthWrite: false });
+
+interface MarkerMats {
+  ring: THREE.MeshBasicMaterial;
+  halo: THREE.MeshBasicMaterial;
+  ghost: THREE.MeshStandardMaterial;
+  ghostHover: THREE.MeshStandardMaterial;
+}
+const sets = new Map<string, MarkerMats>();
+function matsFor(color: string): MarkerMats {
+  let s = sets.get(color);
+  if (!s) {
+    s = {
+      ring: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }),
+      halo: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false }),
+      ghost: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.45, depthWrite: false }),
+      ghostHover: new THREE.MeshStandardMaterial({ color, vertexColors: true, flatShading: true, transparent: true, opacity: 0.8, depthWrite: false, emissive: color, emissiveIntensity: 0.25 }),
+    };
+    sets.set(color, s);
+  }
+  return s;
+}
+
+const PERIOD = 1.6; // seconds per breath: calm, not blinking
+let lastPulse = -1;
+/** 0..1 phase of the shared breath; also updates every shared marker material once per frame. */
+let phase = 0;
+function pulse(time: number) {
+  if (time === lastPulse) return;
+  lastPulse = time;
+  phase = REDUCED_MOTION ? 0.5 : (time % PERIOD) / PERIOD;
+  const breath = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+  for (const s of sets.values()) {
+    s.halo.opacity = REDUCED_MOTION ? 0.25 : 0.55 * (1 - phase);
+    s.ghost.opacity = 0.38 + 0.22 * breath;
+  }
+}
+const haloScale = () => (REDUCED_MOTION ? 0.3 : 0.2 + 0.2 * (1 - (1 - phase) * (1 - phase)));
+
+function useHover() {
   const [hover, setHover] = useState(false);
+  useEffect(
+    () => () => {
+      document.body.style.cursor = '';
+    },
+    [],
+  );
+  const handlers = {
+    onPointerOver: (e: ThreeEvent<PointerEvent>) => {
+      e.stopPropagation();
+      setHover(true);
+      document.body.style.cursor = 'pointer';
+    },
+    onPointerOut: () => {
+      setHover(false);
+      document.body.style.cursor = '';
+    },
+  };
+  return [hover, handlers] as const;
+}
+
+const pickHandler = (onPick: () => void) => (e: ThreeEvent<MouseEvent>) => {
+  e.stopPropagation();
+  onPick();
+};
+
+export function VertexMarker({ x, z, onPick, kind, color = '#FFFFFF' }: { x: number; z: number; onPick: () => void; kind?: 'funding' | 'unicorn'; color?: string }) {
+  const m = matsFor(color);
+  const [hover, handlers] = useHover();
+  const halo = useRef<THREE.Mesh>(null);
+  const bob = useRef<THREE.Group>(null);
+  const breathe = useRef<THREE.Group>(null);
+  const upgrade = kind === 'unicorn';
   useFrame(({ clock }) => {
-    if (ref.current) ref.current.scale.setScalar((hover ? 1.3 : 1) * (1 + Math.sin(clock.elapsedTime * 5) * 0.12));
+    pulse(clock.elapsedTime);
+    if (halo.current) halo.current.scale.setScalar(upgrade ? haloScale() * 1.6 + 0.05 : haloScale());
+    if (breathe.current) breathe.current.scale.setScalar(hover ? 1.15 : 1 + 0.06 * Math.sin(phase * Math.PI * 2));
+    if (bob.current) bob.current.position.y = HORN_Y + 0.12 + (REDUCED_MOTION ? 0 : Math.sin(clock.elapsedTime * 2.4) * 0.05);
   });
+
+  if (upgrade) {
+    // An existing Funding: ring its base, float a gold horn above it, preview the HQ on hover.
+    return (
+      <group position={[x, TOP, z]} {...handlers} onClick={pickHandler(onPick)}>
+        <group position={[0, 0.03, 0]} ref={breathe}>
+          <mesh geometry={baseRingGeom} material={hover ? hoverMat : m.ring} renderOrder={4} />
+          <mesh geometry={baseInkGeom} material={inkMat} renderOrder={4} />
+        </group>
+        <mesh ref={halo} geometry={haloGeom} material={m.halo} position={[0, 0.025, 0]} renderOrder={3} />
+        {hover ? (
+          <group scale={1.04}>
+            <mesh geometry={UNICORN.colour} material={m.ghostHover} renderOrder={5} />
+          </group>
+        ) : (
+          <group ref={bob} position={[-0.07, HORN_Y + 0.12, -0.04]} scale={0.9}>
+            <mesh geometry={hornGeom} material={hoverMat} renderOrder={5} />
+          </group>
+        )}
+        <mesh geometry={vHitGeom} material={hitMat} position={[0, 0.4, 0]} scale={[0.95, 1.4, 0.95]} />
+      </group>
+    );
+  }
+
   return (
-    <group
-      ref={ref}
-      position={[x, TOP + (kind === 'unicorn' ? 0.75 : 0.16), z]}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        setHover(true);
-        document.body.style.cursor = 'pointer';
-      }}
-      onPointerOut={() => {
-        setHover(false);
-        document.body.style.cursor = '';
-      }}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onPick();
-      }}
-    >
-      {/* Big, high-contrast target: white core with a thick ink ring */}
-      <mesh>
-        <sphereGeometry args={[0.11, 16, 12]} />
-        <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.12, 0.18, 32]} />
-        <meshBasicMaterial color={INK} side={THREE.DoubleSide} />
-      </mesh>
-      {/* Larger invisible hit area for fingers */}
-      <mesh visible={false}>
-        <sphereGeometry args={[0.3, 8, 6]} />
-      </mesh>
+    <group position={[x, TOP, z]} {...handlers} onClick={pickHandler(onPick)}>
+      {/* sits just above road height so it never hides under a Feature */}
+      <group position={[0, 0.19, 0]} ref={breathe}>
+        {!hover && <mesh geometry={discGeom} material={whiteMat} renderOrder={4} />}
+        <mesh geometry={ringGeom} material={hover ? hoverMat : m.ring} renderOrder={4} />
+        <mesh geometry={inkRingGeom} material={inkMat} renderOrder={4} />
+      </group>
+      <mesh ref={halo} geometry={haloGeom} material={m.halo} position={[0, 0.185, 0]} renderOrder={3} />
+      {hover && <mesh geometry={FUNDING.colour} material={m.ghostHover} renderOrder={5} />}
+      <mesh geometry={vHitGeom} material={hitMat} position={[0, 0.25, 0]} />
     </group>
   );
 }
 
-export function EdgeMarker({ x, z, angle, len, onPick }: { x: number; z: number; angle: number; len: number; onPick: () => void }) {
-  const [hover, setHover] = useState(false);
+export function EdgeMarker({ x, z, angle, len, onPick, color = '#FFFFFF' }: { x: number; z: number; angle: number; len: number; onPick: () => void; color?: string }) {
+  const m = matsFor(color);
+  const [hover, handlers] = useHover();
   const ref = useRef<THREE.Group>(null);
   useFrame(({ clock }) => {
-    if (ref.current) ref.current.scale.y = ref.current.scale.z = hover ? 1.3 : 1 + Math.sin(clock.elapsedTime * 5) * 0.15;
+    pulse(clock.elapsedTime);
+    const g = ref.current;
+    if (!g) return;
+    g.position.y = ROAD_R * 0.92 + (hover ? 0.07 : 0.02);
+    const s = hover ? 1.06 : 1;
+    g.scale.set(((len * 0.78) / ROAD_LEN) * s, s, s);
   });
   return (
-    <group
-      ref={ref}
-      position={[x, TOP + 0.08, z]}
-      rotation={[0, angle, 0]}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        setHover(true);
-        document.body.style.cursor = 'pointer';
-      }}
-      onPointerOut={() => {
-        setHover(false);
-        document.body.style.cursor = '';
-      }}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onPick();
-      }}
-    >
-      <mesh>
-        <boxGeometry args={[len * 0.66, 0.12, 0.17]} />
-        <meshBasicMaterial color={hover ? '#FFF27A' : '#FFFFFF'} />
-      </mesh>
-      <mesh>
-        <boxGeometry args={[len * 0.66 + 0.06, 0.15, 0.25]} />
-        <meshBasicMaterial color={INK} side={THREE.BackSide} />
-      </mesh>
+    <group position={[x, TOP, z]} rotation={[0, angle, 0]} {...handlers} onClick={pickHandler(onPick)}>
+      <group ref={ref} position={[0, ROAD_R, 0]}>
+        <mesh geometry={ROAD.colour} material={hover ? m.ghostHover : m.ghost} renderOrder={5} />
+        <mesh geometry={roadOutline} material={hover ? hoverOutlineMat : outlineMat} renderOrder={4} />
+      </group>
+      <mesh geometry={eHitGeom} material={hitMat} position={[0, 0.2, 0]} scale={[len, 1, 1]} />
     </group>
   );
 }

@@ -2,13 +2,15 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FxEvent, G } from '../game/types';
-import { PLAYER_COLORS, SECTOR_TOP } from './theme';
-import { TOP, labelTexture } from './board3d/common';
+import { PLAYER_COLORS } from './theme';
+import { TOP } from './board3d/common';
 import { Tile } from './board3d/tiles';
-import { DropIn, FeaturePiece, FundingPiece, TheHack, UnicornPiece } from './board3d/pieces';
+import { type Arrival, DropIn, FeaturePiece, FundingPiece, TheHack, UnicornPiece } from './board3d/pieces';
+import { Effects, spawnEffect } from './board3d/effects';
 import { EdgeMarker, VertexMarker } from './board3d/markers';
 import { Floater, FloaterSprite } from './board3d/floaters';
 import { Ocean } from './board3d/environment';
+import { Harbors } from './board3d/ports';
 
 export type Pick =
   | { kind: 'vertex'; ids: number[]; onPick: (id: number) => void; style?: 'funding' | 'unicorn' }
@@ -35,6 +37,36 @@ function CameraRig() {
   return null;
 }
 
+/**
+ * Who is building, for tinting markers in their seat colour. Pick doesn't carry it, so infer it:
+ * setup uses the snake queue; otherwise the owner whose pieces touch the most legal targets wins.
+ */
+function pickerOf(G: G, p: Pick): string | null {
+  if (G.stage === 'setupFunding' || G.stage === 'setupFeature') return G.setupQueue?.[G.setupIndex] ?? null;
+  const votes = new Map<string, number>();
+  const vote = (pid: string | undefined) => pid != null && votes.set(pid, (votes.get(pid) || 0) + 1);
+  const { vertices, edges } = G.board;
+  for (const id of p.ids) {
+    if (p.kind === 'vertex') {
+      const b = G.buildings[id];
+      if (b) {
+        vote(b.owner);
+        continue;
+      }
+      for (const e of vertices[id]?.edges || []) vote(G.features[e]);
+    } else if (p.kind === 'edge') {
+      for (const v of edges[id]?.v || []) {
+        vote(G.buildings[v]?.owner);
+        for (const e of vertices[v].edges) if (e !== id) vote(G.features[e]);
+      }
+    }
+  }
+  let best: string | null = null;
+  let n = 0;
+  for (const [pid, c] of votes) if (c > n) [best, n] = [pid, c];
+  return best;
+}
+
 export interface Board3DProps {
   G: G;
   pick: Pick | null;
@@ -57,13 +89,42 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
     seenFx.current = G.fxSeq;
     const add: Floater[] = [];
     for (const e of fresh) {
+      if (e.type === 'steal') {
+        // a glitch where the Hack stands, after its hop has landed
+        const hx = board.hexes[G.hack];
+        if (hx) window.setTimeout(() => spawnEffect('glitch', hx.x, TOP, hx.y + (hx.demand == null ? 0 : -0.36)), 560);
+        continue;
+      }
       if (e.type !== 'revenue') continue;
-      (e.data?.hits || []).forEach((h: any, i: number) => {
+      // One row of chips per producing tile (all earners side by side), tiles staggered one after another.
+      const hits: any[] = e.data?.hits || [];
+      const perHex = new Map<number, number>();
+      for (const h of hits) perHex.set(h.hex, (perHex.get(h.hex) || 0) + h.n);
+      const hexOrder = [...perHex.keys()];
+      const slot = new Map<number, number>();
+      hits.forEach((h: any, i: number) => {
         const hex = board.hexes[h.hex];
-        for (let k = 0; k < h.n; k++) add.push({ key: `${e.seq}-${i}-${k}`, x: hex.x + (k - (h.n - 1) / 2) * 0.25, z: hex.y, res: h.res, n: 1, delay: i * 0.08 + k * 0.1 });
+        const seat = G.players[h.pid];
+        const color = seat ? PLAYER_COLORS[seat.color].hex : undefined;
+        const total = perHex.get(h.hex)!;
+        const hi = hexOrder.indexOf(h.hex);
+        for (let k = 0; k < h.n; k++) {
+          const j = slot.get(h.hex) || 0;
+          slot.set(h.hex, j + 1);
+          add.push({
+            key: `${e.seq}-${i}-${k}`,
+            x: hex.x + (j - (total - 1) / 2) * 0.34,
+            z: hex.y + 0.12,
+            res: h.res,
+            n: 1,
+            delay: hi * 0.12 + j * 0.06,
+            color,
+            pulse: j === 0 ? { x: hex.x, z: hex.y } : undefined,
+          });
+        }
       });
     }
-    if (add.length) setFloaters((f) => [...f, ...add]);
+    if (add.length) setFloaters((f) => [...f, ...add].slice(-40));
   }, [G.fxSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const edgeGeom = useMemo(
@@ -76,29 +137,56 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
     [board],
   );
 
+  // Pieces present when the board first mounts (resume, joining mid-game) or arriving in a bulk sync
+  // appear at rest; only pieces placed while watching get the drop / upgrade animation.
+  const seenPieces = useRef<Set<string> | null>(null);
+  const pieceKeys = [...Object.keys(G.features).map((e) => `f${e}`), ...Object.entries(G.buildings).map(([v, b]) => `b${v}${b.kind}`)];
+  const seen = seenPieces.current;
+  const freshCount = seen ? pieceKeys.reduce((n, k) => n + (seen.has(k) ? 0 : 1), 0) : 0;
+  const arrival = (key: string, kind: 'feature' | 'funding' | 'unicorn'): Arrival => {
+    if (!seen || seen.has(key) || freshCount > 4) return 'none';
+    return kind === 'unicorn' ? 'upgrade' : 'drop';
+  };
+  useEffect(() => {
+    if (!seenPieces.current) seenPieces.current = new Set();
+    for (const k of pieceKeys) seenPieces.current.add(k);
+  });
+
   const hexPick = pick?.kind === 'hex' ? pick : null;
   const vPick = pick?.kind === 'vertex' ? pick : null;
   const ePick = pick?.kind === 'edge' ? pick : null;
+  const pickColor = useMemo(() => {
+    const pid = vPick || ePick ? pickerOf(G, (vPick || ePick)!) : null;
+    const seat = pid != null ? G.players[pid] : undefined;
+    return seat ? PLAYER_COLORS[seat.color].hex : '#FFFFFF';
+  }, [pick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, near: 0.1, far: 100, position: [0, 10, 7] }} gl={{ antialias: true }}>
       <color attach="background" args={['#E4DAFF']} />
       <fog attach="fog" args={['#E4DAFF', 32, 60]} />
       <CameraRig />
-      <ambientLight intensity={0.75} />
-      <hemisphereLight args={['#FFF4E8', '#9C88FF', 0.55]} />
+      <hemisphereLight args={['#FFF1DE', '#8E7CF0', 0.9]} />
+      <ambientLight intensity={0.18} />
+      {/* warm key (the only shadow caster) + cool fill from the opposite side */}
       <directionalLight
         castShadow
-        position={[5, 10, 4]}
-        intensity={1.5}
+        position={[6, 11, 5]}
+        intensity={2.1}
+        color="#FFE6C4"
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
-        shadow-camera-left={-7}
-        shadow-camera-right={7}
-        shadow-camera-top={7}
-        shadow-camera-bottom={-7}
-        shadow-bias={-0.0005}
+        shadow-camera-left={-7.5}
+        shadow-camera-right={7.5}
+        shadow-camera-top={7.5}
+        shadow-camera-bottom={-7.5}
+        shadow-camera-near={1}
+        shadow-camera-far={30}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.02}
+        shadow-radius={4}
       />
+      <directionalLight position={[-7, 6, -4]} intensity={0.55} color="#AFC2FF" />
       <Ocean />
       {board.hexes.map((h) => (
         <Tile
@@ -110,36 +198,12 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
           onPick={hexPick ? () => hexPick.onPick(h.id) : undefined}
         />
       ))}
-      {board.ports.map((p) => {
-        const label = p.kind === 'any' ? '3:1' : '2:1';
-        const sub = p.kind === 'any' ? 'any' : p.kind === 'ip' ? 'IP' : p.kind[0].toUpperCase() + p.kind.slice(1);
-        const bg = p.kind === 'any' ? '#FFFFFF' : SECTOR_TOP[p.kind];
-        const va = board.vertices[p.vertices[0]];
-        const vb = board.vertices[p.vertices[1]];
-        return (
-          <group key={p.id}>
-            <sprite position={[p.x, 0.55, p.y]} scale={[0.9, 0.45, 1]}>
-              <spriteMaterial map={labelTexture(label, sub, bg)} />
-            </sprite>
-            {[va, vb].map((v, i) => {
-              const dx = p.x - v.x;
-              const dz = p.y - v.y;
-              const len = Math.hypot(dx, dz);
-              return (
-                <mesh key={i} position={[(p.x + v.x) / 2, 0.04, (p.y + v.y) / 2]} rotation={[0, -Math.atan2(dz, dx), 0]} receiveShadow>
-                  <boxGeometry args={[len, 0.05, 0.08]} />
-                  <meshStandardMaterial color="#B08A5A" />
-                </mesh>
-              );
-            })}
-          </group>
-        );
-      })}
+      <Harbors board={board} />
       {Object.entries(G.features).map(([eid, owner]) => {
         const g = edgeGeom[Number(eid)];
         const col = PLAYER_COLORS[G.players[owner].color].hex;
         return (
-          <DropIn key={`f${eid}`} position={[g.x, TOP, g.z]}>
+          <DropIn key={`f${eid}`} position={[g.x, TOP, g.z]} arrival={arrival(`f${eid}`, 'feature')}>
             <FeaturePiece color={col} len={g.len * 0.78} angle={g.angle} />
           </DropIn>
         );
@@ -148,7 +212,7 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
         const v = board.vertices[Number(vid)];
         const col = PLAYER_COLORS[G.players[b.owner].color].hex;
         return (
-          <DropIn key={`b${vid}${b.kind}`} position={[v.x, TOP, v.y]}>
+          <DropIn key={`b${vid}${b.kind}`} position={[v.x, TOP, v.y]} arrival={arrival(`b${vid}${b.kind}`, b.kind)} burstColor={col}>
             {b.kind === 'unicorn' ? <UnicornPiece color={col} /> : <FundingPiece color={col} />}
           </DropIn>
         );
@@ -156,12 +220,13 @@ export function Board3D({ G, pick, fx, autoRotate }: Board3DProps) {
       <TheHack hex={board.hexes[G.hack]} />
       {vPick?.ids.map((id) => {
         const v = board.vertices[id];
-        return <VertexMarker key={`vm${id}`} x={v.x} z={v.y} kind={vPick.style} onPick={() => vPick.onPick(id)} />;
+        return <VertexMarker key={`vm${id}`} x={v.x} z={v.y} kind={vPick.style} color={pickColor} onPick={() => vPick.onPick(id)} />;
       })}
       {ePick?.ids.map((id) => {
         const g = edgeGeom[id];
-        return <EdgeMarker key={`em${id}`} {...g} onPick={() => ePick.onPick(id)} />;
+        return <EdgeMarker key={`em${id}`} {...g} color={pickColor} onPick={() => ePick.onPick(id)} />;
       })}
+      <Effects />
       {floaters.map((f) => (
         <FloaterSprite key={f.key} f={f} onDone={() => setFloaters((fs) => fs.filter((x) => x.key !== f.key))} />
       ))}
