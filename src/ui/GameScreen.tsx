@@ -485,30 +485,24 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     return () => clearTimeout(t);
   }, [banner]);
 
-  // Turn timer (online)
+  // Turn clock (online rooms): one deadline stamped by the server, visible to everyone.
+  // When it runs out, every connected client asks the server to time the idle player out, so a closed tab never
+  // freezes the table. The server checks the clock, so early or duplicate calls are simply refused.
   const [now, setNow] = useState(Date.now());
-  const turnStart = useRef(Date.now());
+  const deadline = G.options.turnSeconds && G.stage !== 'lobby' && !G.winner ? G.deadline || null : null;
   useEffect(() => {
-    turnStart.current = Date.now();
-  }, [ctx.turn]);
-  useEffect(() => {
-    if (!props.turnSeconds) return;
+    if (!deadline) return;
     const iv = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(iv);
-  }, [props.turnSeconds]);
-  const timeLeft = props.turnSeconds ? Math.max(0, props.turnSeconds - Math.floor((now - turnStart.current) / 1000)) : null;
-  const autoMem = useRef(newMemory());
-  const autoLast = useRef(0);
+  }, [deadline]);
+  const timeLeft = deadline ? Math.max(0, Math.ceil((deadline - now) / 1000)) : null;
+  const timeoutAsked = useRef(0);
   useEffect(() => {
-    const mustDiscard = !spectator && G.stage === 'discard' && !!G.discardPending[me];
-    if (timeLeft !== 0 || !(isMyTurn || mustDiscard)) return;
-    if (Date.now() - autoLast.current < 1200) return;
-    autoLast.current = Date.now();
-    // Out of time: autopilot finishes the turn (or the discard) for you
-    const a = botStep(G, ctx, me, autoMem.current);
-    if (a && a.move !== 'offerTrade') (moves as any)[a.move](...a.args);
-    else if (G.stage === 'main') moves.endTurn();
-  }, [timeLeft, now, G, isMyTurn, spectator]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!deadline || spectator || now < deadline + 1500) return;
+    if (Date.now() - timeoutAsked.current < 3000) return;
+    timeoutAsked.current = Date.now();
+    (moves as any).timeout?.();
+  }, [now, deadline, spectator]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- term sheets from bots: never stall the table ----------
   // Sheets you can't pay for are turned down for you, and you see at most one sheet per bot per quarter.
@@ -988,7 +982,11 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
             {isMyTurn ? (inSetup ? 'Your pick' : 'Your quarter') : `${cur.name}${phone ? '' : `'s ${inSetup ? 'pick' : 'quarter'}`}`}
           </div>
         )}
-        {timeLeft != null && (isMyTurn || (!spectator && G.stage === 'discard' && G.discardPending[me] > 0)) && <div className={`timer ${timeLeft <= 10 ? 'low' : ''}`}>{timeLeft}s</div>}
+        {timeLeft != null && (
+          <div className={`timer ${timeLeft <= 10 ? 'low' : ''} ${isMyTurn || (!spectator && G.discardPending[me] > 0) ? '' : 'other'}`} title="Turn clock: when it runs out, the quarter is played out automatically">
+            {timeLeft}s
+          </div>
+        )}
         <div className="top-actions">
           {phone ? (
             <>

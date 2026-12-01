@@ -117,6 +117,7 @@ export interface PlayerState {
   handCount?: number; // set in player views (rivals' hands are hidden)
   hackersPlayed: number;
   piecesLeft: { feature: number; funding: number; unicorn: number };
+  missed?: number; // online: quarters in a row the turn clock ran out
 }
 
 export interface Building {
@@ -177,6 +178,7 @@ export interface GameOptions {
   balancedDice: boolean;
   friendlyHack: boolean; // "Too small to hack"
   target: number; // Valuation needed to IPO (10)
+  turnSeconds?: number; // online rooms: shared turn clock (0 or unset = no clock)
 }
 
 export interface G {
@@ -211,6 +213,7 @@ export interface G {
   fxSeq: number;
   winner: string | null;
   options: GameOptions;
+  deadline?: number | null; // online: server time (ms) when the turn clock runs out
   startedAt: number | null; // ms timestamp from the first client, for share card
   endedAt: number | null;
   stats: Record<string, PlayerStats>;

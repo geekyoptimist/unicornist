@@ -1,6 +1,7 @@
 import { ActivePlayers, INVALID_MOVE } from 'boardgame.io/core';
 import type { Ctx, Game } from 'boardgame.io';
 import { generateBoard, shuffle } from './board';
+import { botStep, newMemory } from '../bots/bot';
 import {
   bankRate,
   canAfford,
@@ -228,9 +229,26 @@ function produce(G: G, roll: number, notes: [string, LogEntry['kind']][]): strin
   return pids.length ? pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join(' · ') : 'nobody collects';
 }
 
+// ---------- online turn clock ----------
+// Rooms with friends share one clock, stamped by the server. When it runs out, anyone's client (or a server bot)
+// may call `timeout`, which rolls, discards or places for the idle player and ends their quarter.
+const AFK_SECONDS = 20;
+function armClock(G: G, pid: string | null) {
+  const t = G.options.turnSeconds;
+  if (!t) return;
+  const missed = pid ? G.players[pid]?.missed || 0 : 0;
+  G.deadline = Date.now() + (missed >= 2 ? Math.min(t, AFK_SECONDS) : t) * 1000;
+}
+/** Make sure at least `secs` are left (a 7 mid-quarter shouldn't leave the discarders 2 seconds). */
+function extendClock(G: G, secs: number) {
+  if (!G.options.turnSeconds) return;
+  G.deadline = Math.max(G.deadline || 0, Date.now() + secs * 1000);
+}
+
 function startHackMove(G: G, returnStage: G['stage']) {
   G.hackReturnStage = returnStage;
   G.stage = 'moveHack';
+  extendClock(G, 20);
 }
 
 function enterDiscardOrHack(G: G) {
@@ -241,6 +259,7 @@ function enterDiscardOrHack(G: G) {
   }
   if (Object.keys(G.discardPending).length) {
     G.stage = 'discard';
+    extendClock(G, 30);
     fx(G, { type: 'burn', data: { ...G.discardPending } });
   } else startHackMove(G, 'main');
 }
@@ -381,6 +400,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           random,
         );
         G.startedAt = startedAt ?? null;
+        armClock(G, G.setupQueue[0]);
         events.endTurn({ next: G.setupQueue[0] });
       },
       client: false,
@@ -426,9 +446,11 @@ export const Unicornist: Game<G, any, SetupData> = {
         G.stage = 'preroll';
         G.turn = 1;
         log(G, null, 'The Seed Round is done. First Quarter begins.');
+        armClock(G, G.order[0]);
         events.endTurn({ next: G.order[0] });
       } else {
         G.stage = 'setupFunding';
+        armClock(G, G.setupQueue[G.setupIndex]);
         events.endTurn({ next: G.setupQueue[G.setupIndex] });
       }
     },
@@ -751,6 +773,7 @@ export const Unicornist: Game<G, any, SetupData> = {
 
     endTurn: ({ G, ctx, playerID, events }: MoveCtx) => {
       if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
+      G.players[playerID].missed = 0;
       checkWin(G, playerID);
       if (G.winner) return;
       G.stage = 'preroll';
@@ -764,7 +787,54 @@ export const Unicornist: Game<G, any, SetupData> = {
         recordQuarter(G);
         G.turn += 1;
       }
+      armClock(G, next);
       events.endTurn({ next });
+    },
+
+    /** Online: the shared turn clock ran out. Any seat may call it; the server checks the clock. */
+    timeout: {
+      ignoreStaleStateID: true,
+      client: false,
+      move: (mc: MoveCtx) => {
+        const { G, ctx, random } = mc;
+        if (!G.deadline || !G.options.turnSeconds || G.stage === 'lobby' || G.winner || Date.now() < G.deadline) return INVALID_MOVE;
+        const call = (pid: string, name: string, ...args: any[]) => {
+          const m = (Unicornist.moves as any)[name];
+          return (typeof m === 'function' ? m : m.move)({ ...mc, playerID: pid }, ...args);
+        };
+        if (G.stage === 'discard') {
+          // Idle discarders burn at random, as on other online tables
+          for (const [pid, need] of Object.entries(G.discardPending)) {
+            const pool: Resource[] = [];
+            for (const r of RESOURCES) for (let i = 0; i < G.players[pid].hand[r]; i++) pool.push(r);
+            const c = emptyHand();
+            for (const r of shuffle(pool, () => random.Number()).slice(0, need)) c[r] += 1;
+            call(pid, 'discard', c);
+          }
+          return;
+        }
+        const cur = ctx.currentPlayer;
+        const p = G.players[cur];
+        p.missed = (p.missed || 0) + 1;
+        log(G, cur, `⏱ ${nameOf(G, cur)} ran out of time.`, 'info');
+        for (let i = 0; i < 8 && !G.winner; i++) {
+          const stage = G.stage as G['stage'];
+          if (stage === 'preroll') call(cur, 'roll');
+          else if (stage === 'main') {
+            clearOffers(G);
+            const missed = p.missed;
+            call(cur, 'endTurn');
+            p.missed = missed; // endTurn by the player resets it; a timeout doesn't
+            return;
+          } else if (stage === 'discard' || stage === 'over') return; // the discarders get their own clock
+          else {
+            const a = botStep(G, ctx, cur, newMemory());
+            if (!a) return;
+            call(cur, a.move, ...a.args);
+            if (stage === 'setupFeature') return; // that ended the placement turn
+          }
+        }
+      },
     },
 
     chat: {

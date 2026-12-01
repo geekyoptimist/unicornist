@@ -18,6 +18,8 @@ import { sfx } from './ui/sound';
 
 const SERVER = (import.meta as any).env?.VITE_SERVER_URL || (location.protocol.startsWith('http') ? location.origin : '');
 const DEMO = new URLSearchParams(location.search).has('demo');
+// Shared turn clock for rooms with friends (`?turn=N` on the page that creates the room shortens it for testing).
+const ROOM_TURN_SECONDS = Math.max(10, Number(new URLSearchParams(location.search).get('turn')) || 90);
 const DEMO_SPEED = Number(new URLSearchParams(location.search).get('speed') || 1);
 const ONLINE_ENABLED = !!SERVER && (import.meta as any).env?.VITE_OFFLINE !== '1';
 
@@ -176,7 +178,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
       let created: { matchID: string } | null = null;
       while (!created) {
         try {
-          created = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, setupData: { options } });
+          created = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, unlisted: true, setupData: { options: { ...options, turnSeconds: ROOM_TURN_SECONDS } } });
         } catch (e) {
           if (Date.now() - t0 > 75000) throw e;
           setWake(`Waking up the game server… ${Math.round((Date.now() - t0) / 1000)}s (free hosting naps when idle)`);
@@ -433,7 +435,7 @@ function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCr
     return () => stopRoomBots(matchID);
   }, [matchID, creds.playerID]);
   const invite = `${location.origin}${location.pathname}#/room/${matchID}`;
-  return <ClientC matchID={matchID} playerID={creds.playerID} credentials={creds.credentials} onExit={onExit} online inviteUrl={invite} turnSeconds={Number(new URLSearchParams(location.search).get('turn')) || 90} />;
+  return <ClientC matchID={matchID} playerID={creds.playerID} credentials={creds.credentials} onExit={onExit} online inviteUrl={invite} />;
 }
 
 function RoomLobby(props: BoardProps<G> & ExtraProps) {
@@ -464,10 +466,21 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
         config.push({ name: pname, isBot: true, persona: id });
       }
     }
-    store(`uni-bots-${matchID}`, botCreds);
-    store(`uni-size-${matchID}`, seats.length);
     moves.startGame(config, Date.now());
-    if (botCreds.length && matchID) startRoomBots(matchID, botCreds, seats.length);
+    if (!botCreds.length || !matchID) return;
+    // Bots play from the server, so they keep going if this tab closes. Older servers: run them here instead.
+    let onServer = false;
+    try {
+      const r = await fetch(`${SERVER}/bots/${matchID}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ seats: botCreds }) });
+      onServer = r.ok;
+    } catch {
+      /* fall back below */
+    }
+    if (!onServer) {
+      store(`uni-bots-${matchID}`, botCreds);
+      store(`uni-size-${matchID}`, seats.length);
+      startRoomBots(matchID, botCreds, seats.length);
+    }
   };
 
   return (

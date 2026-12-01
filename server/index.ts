@@ -3,6 +3,7 @@ import { Server, Origins } from 'boardgame.io/server';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Unicornist } from '../src/game/game';
+import { roomBots } from './bots';
 
 const dist = path.resolve(process.env.DIST_DIR || path.join(process.cwd(), 'dist'));
 const PORT = Number(process.env.PORT || 8000);
@@ -11,6 +12,9 @@ const server = Server({
   games: [Unicornist],
   origins: [Origins.LOCALHOST_IN_DEVELOPMENT, ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : [true as any])],
 });
+
+// Bots for rooms with friends run here, not in the host's tab
+server.app.use(roomBots(server as any, PORT));
 
 // Static site (SPA with hash routing, so no rewrites needed)
 const types: Record<string, string> = {
