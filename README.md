@@ -24,6 +24,10 @@ Useful URLs: `?demo` watches four bots play (`&speed=4` to fast-forward).
 
 ## Deploy
 
-One free Render web service runs everything (`render.yaml`): connect the repo on render.com and it builds and starts. Free instances sleep after inactivity, so the first visit can take ~30 seconds.
+The static client is meant for Cloudflare Pages (free, no cold start). The boardgame.io room server stays on the one Render Free web service. Exact build settings, env vars, CORS and the keep-alive ping are in [DEPLOY.md](DEPLOY.md).
 
-To host the site elsewhere (Vercel, Netlify) and keep the server on Render, set `VITE_SERVER_URL` to the server's URL at build time.
+```bash
+npm run build && npm start   # single-origin site + rooms, same as the Render service
+```
+
+Free Render instances sleep after about 15 idle minutes. Solo, Daily, `?demo` and challenge links do not need the room server.

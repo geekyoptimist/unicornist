@@ -3,6 +3,7 @@
 import type { G, GameOptions } from '../game/types';
 import { valuation } from '../game/rules';
 import { PERSONAS, PERSONA_BY_ID, randomLineup } from '../bots/founders';
+import { resolveSiteUrl } from './origins';
 
 // ---------- storage ----------
 
@@ -50,7 +51,15 @@ export interface Run {
   day?: number;
   challenge?: Challenge;
   solo?: boolean;
+  demo?: boolean;
   rematch?: () => void; // set by the solo game: same rivals and options, starts at once
+}
+
+/** Which table this browser is in, for analytics. No player names. */
+export function runMode(run: Run | undefined): 'solo' | 'daily' | 'challenge' | 'demo' | 'room' {
+  if (run?.demo) return 'demo';
+  if (run?.solo) return run.kind === 'free' ? 'solo' : run.kind;
+  return 'room';
 }
 
 let current: Run = { kind: 'free' };
@@ -73,12 +82,27 @@ export function scoreOf(G: G, me: string): RunScore {
 
 // ---------- Daily Board ----------
 
-const EPOCH = Date.UTC(2026, 11, 1); // Daily #1
+const EPOCH = Date.UTC(2026, 11, 1); // Daily #1 = 1 Dec 2026, 00:00 UTC
 
-/** Today's puzzle number, by the player's local calendar day (like Wordle). */
+/** Today's puzzle number from the UTC date, so every timezone shares one board. */
 export function dayNumber(now = new Date()) {
-  const local = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.max(1, Math.round((local - EPOCH) / 86400000) + 1);
+  const utc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.max(1, Math.round((utc - EPOCH) / 86400000) + 1);
+}
+
+/** Milliseconds until the next 00:00 UTC, when the Daily Board changes. */
+export function msUntilNextDaily(now = new Date()) {
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return Math.max(0, next - now.getTime());
+}
+
+/** Countdown label, HH:MM, rounded up to the next minute. */
+export function formatDailyCountdown(ms: number) {
+  const totalMin = Math.min(24 * 60, Math.max(0, Math.ceil(ms / 60000)));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}`;
 }
 
 function hashRand(seed: string) {
@@ -118,10 +142,10 @@ export function recordDaily(day: number, score: RunScore, beat: string[]) {
   return s;
 }
 
-/** Streak as the player sees it today: it only breaks once a whole day is missed. */
-export function liveStreak() {
+/** Streak as the player sees it on this UTC day: it only breaks once a whole UTC day is missed. */
+export function liveStreak(now = new Date()) {
   const s = dailyState();
-  return s.lastDay >= dayNumber() - 1 ? s.streak : 0;
+  return s.lastDay >= dayNumber(now) - 1 ? s.streak : 0;
 }
 
 /** Spoiler-free result text, Wordle style. */
@@ -173,7 +197,11 @@ export function decodeChallenge(s: string): Challenge | null {
   }
 }
 
-export const SITE = () => (typeof location !== 'undefined' && location.protocol.startsWith('http') ? location.origin + location.pathname : 'https://unicornist.onrender.com/');
+export const SITE = () =>
+  resolveSiteUrl(
+    (import.meta as { env?: { VITE_SITE_URL?: string } }).env?.VITE_SITE_URL,
+    typeof location !== 'undefined' && location.protocol.startsWith('http') ? { origin: location.origin, pathname: location.pathname } : null,
+  );
 export const challengeUrl = (c: Challenge) => `${SITE()}?c=${encodeChallenge(c)}`;
 export const dailyUrl = () => `${SITE()}?daily`;
 

@@ -2820,6 +2820,11 @@ kbd {
   justify-content: space-between;
   gap: 8px;
 }
+.daily-countdown {
+  margin: 0 0 8px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
 .daily-no {
   color: var(--red);
 }

@@ -5,8 +5,9 @@ import { PLAYER_COLORS, money, INK, SECTOR_COLOR } from './theme';
 import { PARODY_DISCLAIMER, PERSONA_BY_ID } from '../bots/founders';
 import { Insight, pickInsights } from './insights';
 import { FounderBadge } from './FounderBadge';
-import { Challenge, challengeUrl, dailyShareText, getRun, getStartup, recordDaily, recordRivals, scoreOf, trophyCount, versus } from './run';
+import { Challenge, challengeUrl, dailyShareText, getRun, getStartup, recordDaily, recordRivals, runMode, scoreOf, SITE, trophyCount, versus } from './run';
 import { PERSONAS } from '../bots/founders';
+import { track } from './analytics';
 
 /** Extra labels for the share card: which run it was, and the player's startup name. */
 export interface CardExtra {
@@ -22,8 +23,6 @@ export function listNames(names: string[]) {
   if (names.length <= 1) return names.join('');
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
-
-export const SITE_URL = (import.meta as any).env?.VITE_SITE_URL || (typeof location !== 'undefined' && location.protocol.startsWith('http') ? location.origin + location.pathname : 'https://unicornist.app');
 
 const FONT = '"Bricolage Grotesque", system-ui, sans-serif';
 const INSIGHT_COLORS = [SECTOR_COLOR.cash, SECTOR_COLOR.code, SECTOR_COLOR.users];
@@ -247,7 +246,7 @@ export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: n
   // Footer
   g.fillStyle = INK;
   g.font = `600 20px ${FONT}`;
-  const url = SITE_URL.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const url = SITE().replace(/^https?:\/\//, '').replace(/\/$/, '');
   const uw = g.measureText(url).width;
   g.fillText(url, W - 64 - uw, 588);
   if (G.order.some((p) => G.players[p].isBot && G.players[p].persona)) {
@@ -256,6 +255,18 @@ export function drawCard(canvas: HTMLCanvasElement, G: G, me: string, minutes: n
     g.fillText(PARODY_DISCLAIMER, 64, 612);
     g.globalAlpha = 1;
   }
+}
+
+/** The founder bot on the other side of the result. Human names stay out of the payload. */
+function finishRival(G: G, me: string, playerWon: boolean) {
+  const botName = (pid: string) => {
+    const id = G.players[pid]?.persona;
+    return id && PERSONA_BY_ID[id] ? PERSONA_BY_ID[id].name : '';
+  };
+  if (!playerWon && G.winner) return botName(G.winner) || 'a friend';
+  const bots = G.order.filter((p) => p !== me && G.players[p]?.persona);
+  bots.sort((a, b) => valuation(G, b) - valuation(G, a));
+  return (bots[0] && botName(bots[0])) || 'a friend';
 }
 
 export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: string; minutes: number; onExit: () => void; spectator?: boolean }) {
@@ -300,6 +311,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
     try {
       await navigator.clipboard.writeText(t);
       setLinkCopied(which);
+      if (which === 'daily') track('share_text_copied', { mode: runMode(getRun()) });
       setTimeout(() => setLinkCopied(''), 1800);
     } catch {
       /* clipboard blocked: the text stays visible to copy by hand */
@@ -310,6 +322,14 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
     const t = setTimeout(() => setShow(true), 1400); // let the IPO moment breathe
     return () => clearTimeout(t);
   }, []);
+  useEffect(() => {
+    if (!show || spectator) return;
+    const mode = runMode(getRun());
+    const playerWon = G.winner === me;
+    const result = playerWon ? 'win' : 'loss';
+    track('game_finished', { result, rival: finishRival(G, me, playerWon), mode });
+    track('share_card_opened', { mode, result });
+  }, [show]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!show || !ref.current) return;
     let live = true;
@@ -342,7 +362,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
     if (iWon) return `${who} at ${money(valuation(G, pov))} in ${minutes} min on Unicornist${rivalNames.length ? `, beating ${listNames(rivalNames)}` : ''}.${stat}${dare}`;
     return `${winner.name} beat me to IPO on Unicornist. I got to ${money(valuation(G, pov))}.${stat}${viral?.link ? ' Can you do better? Same board:' : ' Rematch?'}`;
   }, [iWon]); // eslint-disable-line react-hooks/exhaustive-deps
-  const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(viral?.link || SITE_URL)}`;
+  const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(viral?.link || SITE())}`;
   const winnerPersona = winner.persona ? PERSONA_BY_ID[winner.persona] : null;
   const canCopy = typeof window !== 'undefined' && 'ClipboardItem' in window && !!navigator.clipboard?.write;
 
@@ -406,7 +426,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
             {viral?.dailyText && (
               <div className="go-daily">
                 <pre>{viral.dailyText}</pre>
-                <button className="btn small" onClick={() => copyText(`${viral.dailyText}\n${viral.link || SITE_URL}`, 'daily')}>
+                <button className="btn small" onClick={() => copyText(`${viral.dailyText}\n${viral.link || SITE()}`, 'daily')}>
                   {linkCopied === 'daily' ? 'Copied' : 'Copy result'}
                 </button>
               </div>
@@ -447,7 +467,13 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
                   {viral?.run.kind === 'challenge' ? 'Try again' : 'Rematch'}
                 </button>
               )}
-              <a className={`btn ${getRun().rematch ? '' : 'primary'} big`} href={intent} target="_blank" rel="noreferrer">
+              <a
+                className={`btn ${getRun().rematch ? '' : 'primary'} big`}
+                href={intent}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => track('share_x_clicked', { result: iWon && !spectator ? 'win' : 'loss', mode: runMode(getRun()) })}
+              >
                 Post on X
               </a>
               {img && (

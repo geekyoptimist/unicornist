@@ -1,0 +1,2 @@
+# Cloudflare Pages: serve the SPA for any path. Query links (?daily, ?demo, ?c=) and hash rooms do not need this.
+/*  /index.html  200

@@ -19,9 +19,11 @@ import { getSpeed } from './ui/prefs';
 import { RulesModal } from './ui/Rules';
 import { PLAYER_COLORS, money } from './ui/theme';
 import { sfx } from './ui/sound';
-import { Run, Challenge, setRun, runFromLocation, clearLocationRun, dailySetup, dailyState, liveStreak, getStartup, setStartup, randomStartup, rivalState, nemesis, trophyCount } from './ui/run';
+import { Run, Challenge, setRun, runFromLocation, clearLocationRun, dailySetup, dailyState, liveStreak, getStartup, setStartup, randomStartup, rivalState, nemesis, trophyCount, getRun, runMode, formatDailyCountdown, msUntilNextDaily } from './ui/run';
+import { resolveServerUrl } from './ui/origins';
+import { analyticsEnabled, track } from './ui/analytics';
 
-const SERVER = (import.meta as any).env?.VITE_SERVER_URL || (location.protocol.startsWith('http') ? location.origin : '');
+const SERVER = resolveServerUrl((import.meta as any).env?.VITE_SERVER_URL, typeof location !== 'undefined' && location.protocol.startsWith('http') ? location.origin : undefined);
 const DEMO = new URLSearchParams(location.search).has('demo');
 // Shared turn clock for rooms with friends (`?turn=N` on the page that creates the room shortens it for testing).
 const ROOM_TURN_SECONDS = Math.max(10, Number(new URLSearchParams(location.search).get('turn')) || 90);
@@ -61,6 +63,7 @@ export default function App() {
 
   const goHome = () => {
     clearLocationRun();
+    setRun(undefined);
     if (solo) clearSolo(solo.key);
     setSolo(null);
     if (location.hash) location.hash = '';
@@ -178,6 +181,9 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
   const daily = useMemo(() => dailySetup(), []);
   const dailyDone = useMemo(() => dailyState().results[daily.day], [daily.day]);
   const streak = useMemo(() => liveStreak(), []);
+  useEffect(() => {
+    if (linked.challenge) track('challenge_opened', { kind: linked.challenge.day ? 'daily' : 'free' });
+  }, [linked.challenge]);
 
   const toggle = (id: string) => {
     sfx.click();
@@ -220,7 +226,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
           created = await lobby.createMatch(GAME_NAME, { numPlayers: friendsSize, unlisted: true, setupData: { options: { ...options, turnSeconds: ROOM_TURN_SECONDS } } });
         } catch (e) {
           if (Date.now() - t0 > 75000) throw e;
-          setWake(`Waking up the game server… ${Math.round((Date.now() - t0) / 1000)}s (free hosting naps when idle)`);
+          setWake(`Waking the room server, about a minute (${Math.round((Date.now() - t0) / 1000)}s)`);
           await new Promise((r) => setTimeout(r, 3000));
         }
       }
@@ -283,6 +289,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
             )}
           </div>
           <p className="muted">Same board, same dice and same rivals for everyone today. Your first finish counts.</p>
+          <DailyCountdown />
           <div className="daily-rivals">
             {daily.bots.map((id) => (
               <span key={id} className="daily-rival">
@@ -329,7 +336,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         {ONLINE_ENABLED && (
           <section className="mode">
             <h2>Play with friends</h2>
-            <p className="muted">Get a link to share. Empty seats are filled with bots when you start.</p>
+            <p className="muted">Get a link to share. Empty seats are filled with bots when you start. Rooms are temporary: a sleep or a restart clears them.</p>
             <div className="seg">
               {[3, 4].map((n) => (
                 <button key={n} className={`seg-b ${friendsSize === n ? 'on' : ''}`} onClick={() => setFriendsSize(n)}>
@@ -346,6 +353,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         <button className="link" onClick={() => setRules(true)}>
           How to play
         </button>
+        {analyticsEnabled() && <p className="disclaimer">Cookieless analytics counts games, not people. No account and no cookies.</p>}
       </main>
       {rules && <RulesModal onClose={() => setRules(false)} />}
     </div>
@@ -464,6 +472,16 @@ function ChallengeBanner({ ch, onAccept }: { ch: Challenge; onAccept: () => void
 
 // ---------------- Solo ----------------
 
+function DailyCountdown() {
+  const [label, setLabel] = useState(() => formatDailyCountdown(msUntilNextDaily()));
+  useEffect(() => {
+    const tick = () => setLabel(formatDailyCountdown(msUntilNextDaily()));
+    const id = setInterval(tick, 15000);
+    return () => clearInterval(id);
+  }, []);
+  return <p className="daily-countdown">New board in {label} UTC</p>;
+}
+
 function UniBoard(props: BoardProps<G> & ExtraProps) {
   if (props.G.stage === 'lobby') return <RoomLobby {...props} />;
   return <GameScreen {...props} />;
@@ -473,12 +491,22 @@ function SoloGame({ save, onExit, demo, onRematch }: { save: SoloSave; onExit: (
   const { seats } = save;
   const { ClientC, stop } = useMemo(() => {
     const mp = demo ? Local() : Local({ persist: true, storageKey: `uni-solo-${save.key}` });
-    setRun(demo ? undefined : { kind: 'free', ...save.run, solo: true, rematch: onRematch });
+    setRun(demo ? { kind: 'free', solo: true, demo: true } : { kind: 'free', ...save.run, solo: true, rematch: onRematch });
     const game = withSetup({ seats, options: save.options }, save.run?.seed);
     const ClientC = Client({ game, board: UniBoard as any, multiplayer: mp, numPlayers: seats.length, debug: false, loading: Loading }) as any;
     const bots = seats.map((s, i) => ({ s, i })).filter((x) => x.s.isBot).map((x) => ({ playerID: String(x.i) }));
     const stop = startBots({ game, multiplayer: mp, numPlayers: seats.length, seats: bots, speed: demo ? () => DEMO_SPEED : getSpeed });
     return { ClientC, stop };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const mode = runMode(getRun());
+    const rivals = seats
+      .filter((s) => s.isBot && s.persona)
+      .map((s) => PERSONA_BY_ID[s.persona!]?.name)
+      .filter(Boolean)
+      .join(', ');
+    track('game_started', { mode, rivals });
+    if (mode === 'daily' && save.run?.day) track('daily_played', { day: save.run.day });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stop(), [stop]);
   return demo ? <ClientC onExit={onExit} /> : <ClientC playerID="0" onExit={onExit} solo onGameOver={() => clearSolo(save.key)} />;
@@ -519,7 +547,7 @@ function OnlineRoom({ matchID, onExit }: { matchID: string; onExit: () => void }
         .catch((e: any) => {
           if (!live) return;
           if (/404/.test(String(e?.message))) setGone(true);
-          else setErr('Waking up the game server (free hosting naps when idle). This page retries on its own…');
+          else setErr('Waking the room server, about a minute. This page keeps trying.');
         });
     load();
     const iv = setInterval(load, 3000);
@@ -627,6 +655,9 @@ function stopRoomBots(matchID: string) {
 }
 
 function OnlineGame({ matchID, creds, onExit }: { matchID: string; creds: RoomCreds | null; onExit: () => void }) {
+  useEffect(() => {
+    setRun({ kind: 'free' });
+  }, []);
   const ClientC = useMemo(
     () =>
       Client({
@@ -741,6 +772,13 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
       }
     }
     moves.startGame(config, Date.now());
+    track('game_started', {
+      mode: 'room',
+      rivals: config
+        .filter((s) => s.isBot)
+        .map((s) => s.name)
+        .join(', '),
+    });
     if (!botCreds.length || !matchID) return;
     // Bots play from the server, so they keep going if this tab closes. Older servers: run them here instead.
     let onServer = false;
@@ -764,7 +802,7 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
       </div>
       <main className="home-panel narrow">
         <h1 className="title small">Room lobby</h1>
-        <p className="muted">Send this link to friends. They join with one click, no sign-up.</p>
+        <p className="muted">Send this link to friends. They join with one click, no sign-up. Rooms are temporary and do not survive a server restart.</p>
         <div className="invite">
           <input readOnly value={inviteUrl} onFocus={(e) => e.currentTarget.select()} />
           <button

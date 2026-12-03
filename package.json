@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && npm run build:server",
+    "build:client": "vite build",
+    "test": "vitest run && TZ=America/Los_Angeles vitest run src/ui/run.daily.test.ts && TZ=Asia/Kolkata vitest run src/ui/run.daily.test.ts",
     "preview": "vite preview",
     "sim": "esbuild sim/simulate.ts --bundle --platform=node --format=cjs --packages=external --log-level=warning --outfile=dist-sim/sim.cjs && node dist-sim/sim.cjs",
     "server": "npm run build:server && node dist-server/index.cjs",
