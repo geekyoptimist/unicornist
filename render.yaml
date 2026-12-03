@@ -1,4 +1,7 @@
-# One free Render web service runs the game server and serves the site.
+# One free Render web service runs the room server and can still serve the site.
+# It does not pin a branch. Render deploys whichever branch the service is set to.
+# On 3 Dec 2026 the live service matched the GitHub default branch, claude/project-thread-rqkibd.
+# The public client should move to Cloudflare Pages. See DEPLOY.md. Do not add a second free web service.
 services:
   - type: web
     name: unicornist
@@ -10,3 +13,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22
+      # Comma-separated browser origins for the Pages site, for example
+      # https://unicornist.pages.dev,https://*.unicornist.pages.dev
+      # Leave this to the dashboard so a blueprint sync does not wipe it.
+      - key: ALLOWED_ORIGINS
+        sync: false

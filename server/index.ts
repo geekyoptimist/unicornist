@@ -1,17 +1,28 @@
 // Game server for rooms with friends. Also serves the built site, so one deploy runs everything.
-import { Server, Origins } from 'boardgame.io/server';
+import { Server, SocketIO } from 'boardgame.io/server';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Unicornist } from '../src/game/game';
 import { roomBots } from './bots';
-import { ogImage, ogMeta } from './og';
+import { ogImage } from './og';
+import { applyLinkPreview } from './og-html';
+import { originList, envOriginInput } from './origins';
 
 const dist = path.resolve(process.env.DIST_DIR || path.join(process.cwd(), 'dist'));
 const PORT = Number(process.env.PORT || 8000);
 
+const origins = originList(envOriginInput());
+
 const server = Server({
   games: [Unicornist],
-  origins: [Origins.LOCALHOST_IN_DEVELOPMENT, ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : [true as any])],
+  // Lobby HTTP and Socket.IO both use this list. No wildcard: room credentials ride on the socket.
+  origins,
+  transport: new SocketIO({
+    // socket.io accepts a partial options object. Its published type marks every field as required.
+    socketOpts: {
+      cors: { origin: origins, credentials: true },
+    } as NonNullable<ConstructorParameters<typeof SocketIO>[0]>['socketOpts'],
+  }),
 });
 
 // Bots for rooms with friends run here, not in the host's tab
@@ -29,7 +40,11 @@ const types: Record<string, string> = {
 };
 server.app.use(async (ctx, next) => {
   if (ctx.path.startsWith('/games') || ctx.path.startsWith('/socket.io') || ctx.path.startsWith('/default')) return next();
-  if (ctx.path === '/healthz') {
+  // Lightweight wake target for an external ping (cron-job.org every 10 minutes).
+  // no-store so a proxy cannot answer the ping without reaching this process.
+  if (ctx.path === '/healthz' || ctx.path === '/health') {
+    ctx.set('Cache-Control', 'no-store');
+    ctx.type = 'text/plain; charset=utf-8';
     ctx.body = 'ok';
     return;
   }
@@ -57,27 +72,10 @@ server.app.use(async (ctx, next) => {
   if (!fs.existsSync(file)) return next();
   ctx.type = types[path.extname(file)] || 'application/octet-stream';
   if (file.endsWith('index.html')) {
-    // Social crawlers need an absolute preview image URL
+    // Crawlers need absolute preview URLs. Challenge and Daily links get the score card.
     const proto = ctx.get('x-forwarded-proto') || ctx.protocol;
     const base = `${proto}://${ctx.host}`;
-    let html = fs.readFileSync(file, 'utf8');
-    const q = new URLSearchParams(ctx.querystring);
-    const meta = ogMeta(q);
-    if (meta) {
-      // A challenge or Daily link: preview shows the score card and a matching title
-      const keep = new URLSearchParams();
-      if (q.get('c')) keep.set('c', q.get('c')!);
-      else keep.set('daily', '');
-      const qs = keep.toString().replace(/=$/, '');
-      const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-      html = html
-        .replace('content="og.png"', `content="${attr(`${base}/og/run.png?${qs}`)}"`)
-        .replace(/<meta property="og:title" content="[^"]*"/, `<meta property="og:title" content="${attr(meta.title)}"`)
-        .replace(/<meta property="og:description" content="[^"]*"/, `<meta property="og:description" content="${attr(meta.description)}"`)
-        .replace('<head>', `<head>\n    <meta property="og:url" content="${attr(`${base}/?${qs}`)}" />`);
-    } else {
-      html = html.replace('content="og.png"', `content="${base}/og.png"`).replace('<head>', `<head>\n    <meta property="og:url" content="${base}/" />`);
-    }
+    const html = applyLinkPreview(fs.readFileSync(file, 'utf8'), base, new URLSearchParams(ctx.querystring));
     ctx.set('Cache-Control', 'no-cache');
     ctx.body = html;
     return;

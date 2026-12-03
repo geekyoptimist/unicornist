@@ -5,6 +5,7 @@ import type { Middleware } from 'koa';
 import { SocketIO } from 'boardgame.io/multiplayer';
 import { Unicornist } from '../src/game/game';
 import { startBots } from '../src/bots/runner';
+import { applyRouteCors } from './origins';
 
 type Seat = { playerID: string; credentials: string };
 
@@ -49,7 +50,13 @@ export function roomBots(server: { db: Db }, port: number): Middleware {
   return async (ctx, next) => {
     const rm = /^\/rematch\/([\w-]+)$/.exec(ctx.path);
     if (rm) {
-      ctx.set('Access-Control-Allow-Origin', '*');
+      const cors = applyRouteCors(ctx);
+      if (cors === 'reject') {
+        ctx.status = 403;
+        ctx.body = 'origin not allowed';
+        return;
+      }
+      if (cors === 'preflight') return;
       if (ctx.method === 'GET') {
         ctx.body = { matchID: rematches.get(rm[1]) || null };
         return;
@@ -72,7 +79,13 @@ export function roomBots(server: { db: Db }, port: number): Middleware {
     }
     const m = /^\/bots\/([\w-]+)$/.exec(ctx.path);
     if (!m) return next();
-    ctx.set('Access-Control-Allow-Origin', '*');
+    const cors = applyRouteCors(ctx);
+    if (cors === 'reject') {
+      ctx.status = 403;
+      ctx.body = 'origin not allowed';
+      return;
+    }
+    if (cors === 'preflight') return;
     if (ctx.method === 'GET') {
       ctx.body = { running: running.has(m[1]) };
       return;
