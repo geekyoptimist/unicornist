@@ -223,8 +223,11 @@ function CameraRig({ G, inset, recenterKey, onHexClick, snap, intro, showcase }:
           const d = Math.hypot(r.left + ((_snap.x + 1) / 2) * r.width - e.clientX, r.top + ((1 - _snap.y) / 2) * r.height - e.clientY);
           if (d < bd) [best, bd] = [i, d];
         }
-        if (best >= 0) sn.onPick(sn.ids[best]);
-        return;
+        if (best >= 0) {
+          sn.onPick(sn.ids[best]);
+          return;
+        }
+        // A tap that missed every legal spot still falls through, so the board can say why.
       }
       if (!cb.current) return;
       const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);

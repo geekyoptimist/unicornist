@@ -43,12 +43,13 @@ describe('UTC daily board', () => {
     }
   });
 
-  it('counts down to the next UTC midnight as HH:MM', () => {
+  it('counts down to the next UTC midnight as a duration', () => {
     const now = new Date('2026-12-01T22:30:00.000Z');
     expect(msUntilNextDaily(now)).toBe(90 * 60 * 1000);
-    expect(formatDailyCountdown(msUntilNextDaily(now))).toBe('01:30');
-    expect(formatDailyCountdown(30_000)).toBe('00:01');
-    expect(formatDailyCountdown(0)).toBe('00:00');
+    expect(formatDailyCountdown(msUntilNextDaily(now))).toBe('1h 30m');
+    expect(formatDailyCountdown(12 * 60 * 60 * 1000 + 19 * 60 * 1000)).toBe('12h 19m');
+    expect(formatDailyCountdown(30_000)).toBe('1m');
+    expect(formatDailyCountdown(0)).toBe('0m');
   });
 
   it('treats consecutive UTC day numbers as a streak and ignores a same-day replay', () => {
@@ -63,7 +64,7 @@ describe('UTC daily board', () => {
 
   it('puts the UTC day number in the share text', () => {
     const text = dailyShareText(15, score(), ['Falguni Nayar'], 2, 'Rocketly');
-    expect(text.startsWith('Unicornist Daily #15')).toBe(true);
+    expect(text.startsWith('Unicornist Daily Board #15')).toBe(true);
     expect(text).toContain('IPO');
     expect(text).toContain('Beat Falguni Nayar');
   });

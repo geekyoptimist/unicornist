@@ -3,7 +3,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';
-import { decodeChallenge, dailySetup, dayNumber, Challenge } from '../src/ui/run';
+import { decodeChallenge, dailySetup, dayNumber, ordinal, Challenge } from '../src/ui/run';
 import { PERSONA_BY_ID, PARODY_DISCLAIMER } from '../src/bots/founders';
 
 const INK = '#1D1640';
@@ -66,7 +66,7 @@ function challengeSvg(c: Challenge, host: string) {
   const s = c.score;
   const who = c.startup || c.by;
   const big = s.won ? `${s.quarters}` : `$${s.val * 100}M`;
-  const bigLabel = s.won ? 'quarters to IPO' : `valuation, finished #${s.rank}`;
+  const bigLabel = s.won ? 'quarters to IPO' : `valuation, finished ${ordinal(s.rank)}`;
   const kicker = `${c.by.toUpperCase()} ${c.startup ? `(${c.startup.toUpperCase()}) ` : ''}CHALLENGES YOU`;
   const bigSize = s.won ? 190 : 150;
   const body = `
@@ -81,7 +81,7 @@ function challengeSvg(c: Challenge, host: string) {
     ${rivals(c.bots, 736, 192)}
     <text x="${W - 64}" y="588" font-size="20" text-anchor="end">${esc(host)}</text>
     <text x="64" y="612" font-size="13" opacity="0.65">${esc(PARODY_DISCLAIMER)}</text>`;
-  return frame(body, c.day ? `Daily #${c.day} challenge` : 'Challenge');
+  return frame(body, c.day ? `Daily Board #${c.day}` : 'Challenge');
 }
 
 function dailySvg(host: string) {
@@ -92,12 +92,12 @@ function dailySvg(host: string) {
     <text x="64" y="330" font-size="150" fill="#E8363F">Daily</text>
     <text x="64" y="420" font-size="56">Board #${d.day}</text>
     ${sticker(64, 512, 560, 62, '#FFF27A')}
-    <text x="344" y="553" font-size="26" text-anchor="middle">Your first finish counts. Go!</text>
+    <text x="344" y="553" font-size="26" text-anchor="middle">Only your first game counts. Go!</text>
     <text x="736" y="168" font-size="24">TODAY’S RIVALS</text>
     ${rivals(d.bots, 736, 192)}
     <text x="${W - 64}" y="588" font-size="20" text-anchor="end">${esc(host)}</text>
     <text x="64" y="612" font-size="13" opacity="0.65">${esc(PARODY_DISCLAIMER)}</text>`;
-  return frame(body, `Daily #${d.day}`);
+  return frame(body, `Daily Board #${d.day}`);
 }
 
 let fontFile: string | null | undefined;

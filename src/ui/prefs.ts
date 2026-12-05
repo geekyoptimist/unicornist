@@ -45,8 +45,8 @@ export const classicHints = () => {
 export const SPEEDS = [1, 2, 4] as const;
 export const getSpeed = () => {
   const n = Number(get('unicornist.speed'));
-  // 1x for a first game, 2x by default after that; an explicit choice is remembered.
-  return (SPEEDS as readonly number[]).includes(n) ? n : gamesPlayed() >= 1 ? 2 : 1;
+  // 2x unless this browser has chosen another speed. The choice is remembered.
+  return (SPEEDS as readonly number[]).includes(n) ? n : 2;
 };
 export const setSpeed = (n: number) => (set('unicornist.speed', String(n)), notify());
 

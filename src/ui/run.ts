@@ -96,13 +96,29 @@ export function msUntilNextDaily(now = new Date()) {
   return Math.max(0, next - now.getTime());
 }
 
-/** Countdown label, HH:MM, rounded up to the next minute. */
+/** Countdown as a duration, rounded up to the next minute: "12h 19m" or "5m". */
 export function formatDailyCountdown(ms: number) {
   const totalMin = Math.min(24 * 60, Math.max(0, Math.ceil(ms / 60000)));
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(h)}:${pad(m)}`;
+  if (h <= 0) return `${m}m`;
+  return `${h}h ${m}m`;
+}
+
+/** Placement as an ordinal: 1st, 2nd, 3rd, 4th. */
+export function ordinal(n: number) {
+  const v = n % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
 }
 
 function hashRand(seed: string) {
@@ -151,8 +167,8 @@ export function liveStreak(now = new Date()) {
 /** Spoiler-free result text, Wordle style. */
 export function dailyShareText(day: number, score: RunScore, beat: string[], streak: number, startup?: string) {
   const bar = (n: number) => '🟪'.repeat(Math.min(10, n)) + '⬜'.repeat(Math.max(0, 10 - n));
-  const place = ['', '1st', '2nd', '3rd', '4th'][score.rank] || `#${score.rank}`;
-  const head = `Unicornist Daily #${day} · ${score.won ? 'IPO 🦄' : `finished ${place}`}`;
+  const place = ordinal(score.rank);
+  const head = `Unicornist Daily Board #${day} · ${score.won ? 'IPO 🦄' : `finished ${place}`}`;
   const line = score.won ? `${startup ? `${startup} ` : ''}IPO'd in ${score.quarters} quarters` : `${startup ? `${startup} ` : ''}reached $${score.val * 100}M`;
   const beats = beat.length ? `Beat ${beat.join(', ')}` : '';
   return [head, bar(score.val), line, beats, streak > 1 ? `🔥 ${streak}-day streak` : ''].filter(Boolean).join('\n');

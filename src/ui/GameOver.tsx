@@ -11,7 +11,7 @@ import { track } from './analytics';
 
 /** Extra labels for the share card: which run it was, and the player's startup name. */
 export interface CardExtra {
-  tag?: string; // e.g. "Daily #14"
+  tag?: string; // e.g. "Daily Board #14"
   startup?: string;
 }
 
@@ -303,7 +303,7 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
     const counted = run.kind === 'daily' && run.day ? recordDaily(run.day, score, beat).results[run.day] : null;
     const dailyText = counted && run.day ? dailyShareText(run.day, counted, counted.beat, streak, startup || undefined) : null;
     const vs = run.kind === 'challenge' && run.challenge ? { ...versus(score, run.challenge.score, run.challenge.by), by: run.challenge.by } : null;
-    const tag = run.kind === 'daily' && run.day ? `Daily #${run.day}` : run.kind === 'challenge' ? `Challenge vs ${run.challenge?.by || 'a friend'}` : undefined;
+    const tag = run.kind === 'daily' && run.day ? `Daily Board #${run.day}` : run.kind === 'challenge' ? `Challenge vs ${run.challenge?.by || 'a friend'}` : undefined;
     return { run, startup, score, link, dailyText, vs, fresh, trophies: trophyCount(), tag };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [linkCopied, setLinkCopied] = useState<'' | 'link' | 'daily'>('');
