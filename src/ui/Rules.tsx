@@ -23,7 +23,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
     <Modal title="How to play" onClose={onClose} wide>
       <div className="rules">
         <p className="lead">
-          Grow your startup to a <b>$1B valuation</b> (10 points, $100M each) on your own quarter and you IPO and win.
+          Reach a <b>$1B valuation</b> (10 points, $100M each) during your own quarter to IPO and win.
         </p>
         <p className="tldr">Roll → collect → trade → build. First to $1B wins.</p>
         <h3>Each Quarter</h3>
@@ -93,7 +93,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
             </tr>
             <tr>
               <td>
-                <b>The Hack / Data Breach</b>
+                <b>The Hack</b>
               </td>
               <td>= robber / steal</td>
             </tr>
@@ -111,7 +111,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
             </tr>
             <tr>
               <td>
-                <b>B2B Deal (term sheet)</b>
+                <b>B2B Deal</b>
               </td>
               <td>= trade with players</td>
             </tr>
@@ -175,7 +175,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
             <tr>
               <td>Unicorn</td>
               <td><Cost k="unicorn" /></td>
-              <td>Upgrade a Funding. +$200M total, double Revenue.</td>
+              <td>Unicorn: $200M total (+$100M over a Funding). Double Revenue.</td>
             </tr>
             <tr>
               <td>R&amp;D card</td>
@@ -187,14 +187,14 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
         <h3>Seed Round</h3>
         <p>Place a Funding and a Feature touching it, in snake order (1-2-3-4, then 4-3-2-1). Your second Funding pays 1 card from each tile it touches. You have 15 Features, 5 Fundings and 4 Unicorns.</p>
         <h3>Rolling a 7</h3>
-        <p>Nobody gets Revenue. Anyone holding more than 7 cards discards half, rounded down (Burn Rate). The roller moves the Hack to another tile, which stops paying, and steals a card from someone there (Data Breach). So holding more than 7 cards is a risk.</p>
+        <p>Nobody gets Revenue. Anyone holding more than 7 cards discards half, rounded down (Burn Rate). The roller moves the Hack to another tile, which stops paying, and steals a card from someone there. So holding more than 7 cards is a risk.</p>
         <h3>Trading</h3>
         <p>
-          <b>B2B Deal:</b> after you roll, send a term sheet to everyone and close with whoever accepts. Rivals can only trade with the founder whose quarter it is. <b>Open Market:</b> 4 of one kind for 1. <b>Accelerators</b> on the coast give 3:1 or 2:1 if you build next to them.
+          <b>B2B Deal:</b> after you roll, offer a deal to everyone and close with whoever accepts. Rivals can only trade with the founder whose quarter it is. <b>Open Market:</b> 4 of one kind for 1. <b>Accelerators</b> on the coast, marked 2:1 and 3:1, give better rates if you build next to them.
         </p>
         <h3>Bonuses (+$200M each)</h3>
         <p>
-          <b>PMF:</b> first to a chain of 5 Features, taken by anyone with a longer one. A rival's building cuts a chain. <b>Board Control:</b> first to play 3 Hackers, taken by anyone who plays more. On a tie the holder keeps it.
+          <b>PMF</b> (product-market fit) is your longest chain of Features, the longest-road equivalent: first to 5 Features, worth $200M, taken by anyone with a longer chain. A rival's building cuts a chain. <b>Board Control</b> is the most Hackers you have played, the largest-army equivalent: first to 3 Hackers, worth $200M, taken by anyone who plays more. On a tie the holder keeps it.
         </p>
         <h3>Founder bots</h3>
         <p>Each bot plays its own way: some trade a lot, some rush Unicorns, some love a Hacker. Their lines are jokes about startup culture, not real quotes.</p>

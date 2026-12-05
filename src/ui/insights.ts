@@ -76,10 +76,10 @@ function versusInsights(G: G, me: string, voice: Voice): Insight[] {
   if (gap <= 2) add('vsgap', '◎', `So close: ${I} ended ${money(gap)} short of the IPO`, 22 - gap * 4);
   else add('vsgap', '◎', `${wn} IPO'd. ${Cap(I)} finished ${money(gap)} short`, 2);
   if ((a.stolenBy[w] || 0) >= 2) add('vsthief', '☠', `${wn} stole from ${meObj} ${plural(a.stolenBy[w], 'time')}`, 12 + a.stolenBy[w] * 6);
-  if (b.trades >= a.trades + 2) add('vsdeals', '⇄', `${wn} out-dealt ${meObj} ${b.trades} to ${a.trades}`, 8 + (b.trades - a.trades) * 3);
+  if (b.trades >= a.trades + 2) add('vsdeals', '⇄', `${wn} closed ${b.trades} B2B deals to ${my} ${a.trades}`, 8 + (b.trades - a.trades) * 3);
   if (a.trades >= b.trades + 2) add('vsdeals2', '⇄', `${Cap(I)} closed more deals than ${wn} (${a.trades} vs ${b.trades})`, 6 + (a.trades - b.trades) * 2);
   if (a.income > b.income) add('vsincome', '↓', `${Cap(I)} out-earned ${wn} on Revenue: ${a.income} vs ${b.income}. Unlucky`, 10 + Math.min(10, a.income - b.income));
-  if (b.income > a.income + 5) add('vsincome2', '↓', `${wn} collected ${b.income - a.income} more Revenue cards than ${meObj}`, 6 + Math.min(10, (b.income - a.income) / 2));
+  if (b.income > a.income + 5) add('vsincome2', '↓', `${wn} collected ${b.income - a.income} more cards from the board than ${meObj}`, 6 + Math.min(10, (b.income - a.income) / 2));
   if (a.longestChain > b.longestChain && a.longestChain >= 5) add('vschain', '━', `${Cap(my)} Feature chain beat ${wn}'s: ${a.longestChain} vs ${b.longestChain}`, 9);
   if ((b.stolenBy[me] || 0) >= 2) add('vsrevenge', '⌁', `${Cap(I)} hacked ${wn} ${plural(b.stolenBy[me], 'time')}. Not enough`, 8 + b.stolenBy[me] * 3);
   if (b.lastAt >= 3) add('vscomeback', '↗', `${wn} was dead last in Quarter ${b.lastAt}, then won`, 16 + b.lastAt * 2);

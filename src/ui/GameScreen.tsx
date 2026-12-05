@@ -16,7 +16,7 @@ import {
   publicValuation,
   valuation,
 } from '../game/rules';
-import { COSTS, G, Hand, Offer, RDType, RD_LABEL, RD_TEXT, RESOURCES, RESOURCE_LABEL, Resource, emptyHand, handSize } from '../game/types';
+import { COSTS, G, Hand, Offer, RDType, RD_LABEL, RD_TEXT, RESOURCES, RESOURCE_LABEL, Resource, emptyHand, handSize, resourceQty } from '../game/types';
 import { CLASSIC_LABEL } from '../game/types';
 import { PLAYER_COLORS, SECTOR_COLOR, money } from './theme';
 import { ResIcon, StatIcon, iconDataUrl } from './icons';
@@ -46,6 +46,8 @@ const isTouch = typeof window !== 'undefined' && matchMedia('(pointer: coarse)')
 const PHONE_Q = '(max-width: 820px)';
 /** At this width and up, the log column on the right is always reserved, so the board never moves when it fills. */
 const SIDE_MIN_W = 1100;
+/** Below this width the log starts collapsed so it does not cover the board. */
+const LOG_OPEN_MIN_W = 900;
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => typeof window !== 'undefined' && matchMedia(q).matches);
@@ -60,7 +62,7 @@ function useMedia(q: string) {
 
 function ResChip({ r, n, size = 'm' }: { r: Resource; n?: number; size?: 's' | 'm' }) {
   return (
-    <span className={`chip chip-${size} ${n === 1 ? 'n1' : ''}`} style={{ ['--c' as any]: SECTOR_COLOR[r] }} title={n != null ? `${n} ${RESOURCE_LABEL[r]}` : RESOURCE_LABEL[r]}>
+      <span className={`chip chip-${size} ${n === 1 ? 'n1' : ''}`} style={{ ['--c' as any]: SECTOR_COLOR[r] }} title={n != null ? resourceQty(n, r) : RESOURCE_LABEL[r]}>
       <span className="chip-ico"><ResIcon r={r} /></span>
       {n != null && <b>{n}</b>}
     </span>
@@ -175,11 +177,12 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   const [bubbles, setBubbles] = useState<Record<string, { text: string; key: number }>>({});
   const [toast, setToast] = useState<{ text: string; key: number; kind?: string } | null>(null);
   const [banner, setBanner] = useState<{ text: string; sub?: string; key: number; kind: string } | null>(null);
-  const [logOpen, setLogOpen] = useState(() => !isTouch && typeof window !== 'undefined' && window.innerWidth >= SIDE_MIN_W);
-  // Phones always start with the log collapsed (also when a desktop window shrinks to phone width)
+  const [logOpen, setLogOpen] = useState(() => !isTouch && typeof window !== 'undefined' && window.innerWidth >= LOG_OPEN_MIN_W);
+  const narrowLog = useMedia(`(max-width: ${LOG_OPEN_MIN_W - 1}px)`);
+  // Narrow windows and phones start with the log collapsed, including when a wide window is resized down.
   useEffect(() => {
-    if (phone) setLogOpen(false);
-  }, [phone]);
+    if (phone || narrowLog) setLogOpen(false);
+  }, [phone, narrowLog]);
   const logSeen = useRef(G.logN);
   if (logOpen) logSeen.current = G.logN;
   const logUnread = !logOpen && G.logN > logSeen.current;
@@ -415,8 +418,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           break;
         case 'steal':
           sfx.steal();
-          if (!spectator && e.data.victim === me) setToast({ text: `${p?.name} hacked you: −1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq, kind: 'bad' });
-          else if (!spectator && e.pid === me) setToast({ text: `You hacked ${G.players[e.data.victim]?.name}: +1 ${RESOURCE_LABEL[e.data.res as Resource]}`, key: e.seq });
+          if (!spectator && e.data.victim === me) setToast({ text: `${p?.name} hacked you: −${resourceQty(1, e.data.res as Resource)}`, key: e.seq, kind: 'bad' });
+          else if (!spectator && e.pid === me) setToast({ text: `You hacked ${G.players[e.data.victim]?.name}: +${resourceQty(1, e.data.res as Resource)}`, key: e.seq });
           line(e.data.victim, 'hacked');
           break;
         case 'trade':
@@ -484,11 +487,27 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     }
     for (const [id, from] of seen.open) {
       if (open.has(id) || !G.players[from]?.isBot || id % 2) continue;
-      if (G.log.slice(-3).some((l) => l.pid === from && l.text.endsWith('withdraws the term sheet.'))) botLine(from, 'declined', id);
+      if (G.log.slice(-3).some((l) => l.pid === from && /withdraws? the B2B Deal\.$/.test(l.text))) botLine(from, 'declined', id);
     }
     seen.open = open;
     if (seen.resp.size > 400) seen.resp.clear();
   }, [G.offers]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Every B2B outcome is a trade log line. Toast the newest one so it is visible even when the log is collapsed.
+  const tradeSeen = useRef(G.logN);
+  const answerWatch = useRef<{ id: number; logN: number; accept: boolean } | null>(null);
+  useEffect(() => {
+    const fresh = G.log.filter((l) => l.n > tradeSeen.current && l.kind === 'trade');
+    tradeSeen.current = G.logN;
+    const watched = answerWatch.current;
+    if (watched && (fresh.length > 0 || !G.offers.some((o) => o.id === watched.id))) {
+      answerWatch.current = null;
+      if (!fresh.length) say(watched.accept ? 'That B2B Deal expired before it closed.' : 'That B2B Deal is no longer open.', 'why');
+    }
+    if (!fresh.length || spectator) return;
+    const last = fresh[fresh.length - 1];
+    say(last.text, /failed|withdraw|decline/i.test(last.text) ? 'why' : undefined);
+  }, [G.logN, G.offers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bubble, toast and banner timers
   useEffect(() => {
@@ -619,15 +638,24 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   const protectedRivals = G.options.friendlyHack ? G.order.filter((p) => p !== me && publicValuation(G, p) <= 2) : [];
   const allProtected = G.options.friendlyHack && G.order.filter((p) => p !== me).every((p) => publicValuation(G, p) <= 2);
   const onHexClick = (h: number) => {
-    if (!pick || pick.kind !== 'hex' || pick.ids.includes(h)) return;
-    if (G.stage === 'moveHack') {
-      if (h === G.hack) return say('The Hack is already there: pick another tile', 'why');
-      const owners = [...new Set(G.board.hexes[h].vertices.map((v) => G.buildings[v]?.owner).filter((o): o is string => !!o))];
-      const names = owners.filter((o) => o !== me).map((o) => G.players[o].name);
-      if (names.length) return say(`${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} protected until $300M (too small to hack)`, 'why');
-      return say('Only your own pieces are there and you are protected too: pick a glowing tile', 'why');
+    if (pick?.kind === 'hex') {
+      if (pick.ids.includes(h)) return;
+      if (G.stage === 'moveHack') {
+        if (h === G.hack) return say('The Hack is already there: pick another tile', 'why');
+        const owners = [...new Set(G.board.hexes[h].vertices.map((v) => G.buildings[v]?.owner).filter((o): o is string => !!o))];
+        const names = owners.filter((o) => o !== me).map((o) => G.players[o].name);
+        if (names.length) return say(`${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} protected until $300M (too small to hack)`, 'why');
+        return say('Only your own pieces are there and you are protected too: pick a glowing tile', 'why');
+      }
+      if (mode === 'pivot') return say('Pivot swaps numbers between your own tiles: pick a glowing one', 'why');
+      return;
     }
-    if (mode === 'pivot') say('Pivot swaps numbers between your own tiles: pick a glowing one', 'why');
+    if (!isMyTurn || !pick) return;
+    if (pick.kind === 'vertex' && pick.style === 'unicorn') return say("Can't build there: tap one of your own Fundings", 'why');
+    if (pick.kind === 'vertex' && G.stage === 'setupFunding') return say("Can't build there: too close to another building", 'why');
+    if (pick.kind === 'vertex') return say("Can't build there: it has to touch your network, two spots from any building", 'why');
+    if (pick.kind === 'edge' && G.stage === 'setupFeature') return say("Can't build there: the Feature has to touch the Funding you just placed", 'why');
+    if (pick.kind === 'edge') return say("Can't build there: a Feature has to connect to your network", 'why');
   };
 
   const cur = G.players[ctx.currentPlayer];
@@ -640,8 +668,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     switch (G.stage) {
       case 'setupFunding':
         return G.setupIndex < G.order.length
-          ? 'Seed Round (1 of 2): place a Funding on a glowing spot. More dots on a number = rolled more often.'
-          : 'Seed Round (2 of 2): place your second Funding. It pays 1 card from each tile it touches.';
+          ? 'Seed Round (1 of 2): place a Funding on a glowing spot, then a Feature next to it. More dots on a number = rolled more often.'
+          : 'Seed Round (2 of 2): place your second Funding, then a Feature next to it. It pays 1 card from each tile it touches.';
       case 'setupFeature':
         return 'Now place a Feature next to it';
       case 'preroll':
@@ -696,7 +724,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   /** "Need 1 Talent, 2 IP" when it's your turn and you can't afford it */
   const need = (k: keyof typeof COSTS) => {
     if (!isMyTurn || G.stage !== 'main') return undefined;
-    const miss = RESOURCES.filter((r) => COSTS[k][r] > my.hand[r]).map((r) => `${COSTS[k][r] - my.hand[r]} ${RESOURCE_LABEL[r]}`);
+    const miss = RESOURCES.filter((r) => COSTS[k][r] > my.hand[r]).map((r) => resourceQty(COSTS[k][r] - my.hand[r], r));
     return miss.length ? `Need ${miss.join(', ')}` : undefined;
   };
   const fundingSpots = isMyTurn && G.stage === 'main' ? legalFundings(G, me).length : 0;
@@ -864,7 +892,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                 onPointerLeave={(e) => e.pointerType === 'mouse' && setHoverOffer((h) => (h === o.id ? null : h))}
               >
                 <div className="offer-head">
-                  <Avatar G={G} pid={o.from} size={26} /> {G.players[o.from].name} sends a term sheet
+                  <Avatar G={G} pid={o.from} size={26} /> {G.players[o.from].name} offers a B2B Deal
                 </div>
                 {G.players[o.from].isBot && <div className="offer-clock" title="Paused while you're on it" style={{ animationDuration: `${HUMAN_OFFER_WINDOW_MS}ms`, ['--clock' as any]: `${HUMAN_OFFER_WINDOW_MS}ms` }} />}
                 <div className="offer-body">
@@ -872,7 +900,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   <span>You get</span> <CostRow cost={o.give} />
                 </div>
                 <div className="offer-actions">
-                  <button className="btn primary" disabled={!canPay} onClick={() => (sfx.click(), moves.respondOffer(o.id, true))}>
+                  <button className="btn primary" disabled={!canPay} onClick={() => (sfx.click(), (answerWatch.current = { id: o.id, logN: G.logN, accept: true }), moves.respondOffer(o.id, true))}>
                     {canPay ? 'Accept' : "Can't afford"}
                   </button>
                   {o.to === 'all' && (
@@ -880,7 +908,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                       Counter
                     </button>
                   )}
-                  <button className="btn" onClick={() => moves.respondOffer(o.id, false)}>
+                  <button className="btn" onClick={() => (sfx.click(), (answerWatch.current = { id: o.id, logN: G.logN, accept: false }), moves.respondOffer(o.id, false))}>
                     Decline
                   </button>
                 </div>
@@ -895,7 +923,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           const anyYes = st.some((s) => s.state === 'yes');
           return (
             <div key={o.id} className="offer mine">
-              <div className="offer-head">Your term sheet</div>
+              <div className="offer-head">Your B2B Deal</div>
               <div className="offer-body">
                 <span>You give</span> <CostRow cost={o.give} />
                 <span>You get</span> <CostRow cost={o.want} />
@@ -985,7 +1013,11 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     </form>
   );
 
-  const kbd = (k: string) => !phone && !isTouch && <kbd>{k}</kbd>;
+  const kbd = (k: string) => !phone && !isTouch && (
+    <kbd className="keycap" title={`Keyboard shortcut ${k}`}>
+      {k}
+    </kbd>
+  );
 
   return (
     <div className={`game ${isMyTurn ? 'my-turn' : ''} ${phone ? 'phone' : ''}`} style={{ ['--dock-h' as any]: `${dockH}px` }}>
@@ -1075,7 +1107,11 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
           const p = G.players[pid];
           const col = PLAYER_COLORS[p.color];
           // At game over hidden Patents are revealed, so every card shows the true valuation
-          const val = pid === me || ctx.gameover ? valuation(G, pid) : publicValuation(G, pid);
+          const pub = publicValuation(G, pid);
+          const full = valuation(G, pid);
+          const hiddenPts = !ctx.gameover && pid === me && !spectator ? Math.max(0, full - pub) : 0;
+          const shown = ctx.gameover ? full : pub;
+          const barVal = ctx.gameover || hiddenPts > 0 ? full : pub;
           const cards = p.handCount ?? handSize(p.hand);
           const stats = (
             <div className="pstats">
@@ -1120,18 +1156,20 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
               <div className="pinfo">
                 <div className="pname">
                   {p.name}
-                  {pid === me && !spectator && <span className="you">you</span>}
+                  {pid === me && !spectator && p.name.trim().toLowerCase() !== 'you' && <span className="you">you</span>}
                 </div>
                 {!phone && stats}
               </div>
               <div className="pval" title={valuationBreakdown(G, pid, pid === me && !spectator)}>
-                {money(val)}
-                <span className="pvp">
-                  {val}/{G.options.target}
-                </span>
+                {money(shown)}
+                {hiddenPts > 0 && (
+                  <span className="phidden" title="Hidden from rivals until the game ends">
+                    +{money(hiddenPts)} hidden
+                  </span>
+                )}
                 {!phone && (
                   <div className="pbar">
-                    <i style={{ width: `${Math.min(100, (val / G.options.target) * 100)}%` }} />
+                    <i style={{ width: `${Math.min(100, (barVal / G.options.target) * 100)}%` }} />
                   </div>
                 )}
               </div>
@@ -1181,7 +1219,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   className={`card ${left ? '' : 'zero'} ${g ? 'bump' : ''}`}
                   style={{ ['--c' as any]: SECTOR_COLOR[r] }}
                   tabIndex={tradeOpen || burnNeed ? 0 : -1}
-                  title={burnNeed ? `Burn 1 ${RESOURCE_LABEL[r]}` : tradeOpen ? `Add 1 ${RESOURCE_LABEL[r]} to what you give` : RESOURCE_LABEL[r]}
+                  title={burnNeed ? `Burn ${resourceQty(1, r)}` : tradeOpen ? `Add ${resourceQty(1, r)} to what you give` : RESOURCE_LABEL[r]}
                   onClick={() => {
                     if (burnNeed) {
                       if (burnSel[r] < my.hand[r] && handSize(burnSel) < burnNeed) setBurnSel({ ...burnSel, [r]: burnSel[r] + 1 });
@@ -1216,7 +1254,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
                   <button className={`rdcard ${anyPlayable ? 'ready' : ''}`} onClick={() => (sfx.click(), setRdSheet(true))} title="Your R&D cards (D)" aria-label={`R&D cards: ${n}${anyPlayable ? ', one is ready to play' : ''}`}>
                     <span className="rd-n">{n > 1 ? `×${n}` : ''}</span>
                     <span className="rd-t">{single ? RD_LABEL[single] : 'R&D'}</span>
-                    <span className="rd-s">{anyPlayable ? 'Play' : single === 'patent' ? '+$100M' : 'View'}</span>
+                    <span className="rd-s">{anyPlayable ? 'Play' : single === 'patent' ? '+$100M hidden' : 'View'}</span>
                   </button>
                 );
               })()}
@@ -1284,8 +1322,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
 
       {burnNeed > 0 && <DiscardSheet hand={my.hand} need={burnNeed} sel={burnSel} setSel={setBurnSel} onDone={(h) => moves.discard(h)} />}
       {isMyTurn && G.stage === 'steal' && (
-        <Modal title="Data Breach" onClose={undefined}>
-          <p>Pick a player on that tile to steal 1 random card from.</p>
+        <Modal title="Hack" onClose={undefined}>
+          <p>Pick a founder on that tile. The Hack steals 1 random card from them.</p>
           <div className="steal-list">
             {G.stealCandidates.map((pid) => (
               <button key={pid} className="btn big" style={{ ['--pc' as any]: PLAYER_COLORS[G.players[pid].color].hex }} onClick={() => moves.steal(pid)}>
@@ -1316,7 +1354,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
               const playable = rdPlayable(type);
               const status =
                 type === 'patent'
-                  ? 'Counts +$100M for you. Rivals see it when the game ends.'
+                  ? 'Hidden from rivals until the game ends. On your score it is marked as hidden.'
                   : playable
                     ? null
                     : g.ready === 0
@@ -1360,7 +1398,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         <Modal title="Welcome, founder" onClose={closeIntro}>
           <ul className="intro">
             <li>
-              <b>Win:</b> be first to a <b>{G.options.target === 10 ? '$1 billion' : money(G.options.target)} valuation</b>. Each Funding is $100M, each Unicorn $200M.
+              <b>Win:</b> be first to a <b>{G.options.target === 10 ? '$1 billion' : money(G.options.target)} valuation</b>. Each Funding is $100M. A Unicorn is $200M total (+$100M over a Funding).
             </li>
             <li>
               <b>Start:</b> place 2 Fundings and 2 Features. Pick spots touching high-odds numbers (more dots) and different colors.
@@ -1415,10 +1453,9 @@ function subtract(h: Hand, c: Hand): Hand {
 
 function BuildBtn({ label, cost, enabled, active, onClick, left, hint, k }: { label: string; cost: Hand; enabled: boolean; active?: boolean; onClick: () => void; left: number; hint?: string; k?: React.ReactNode }) {
   return (
-    <button className={`build ${enabled ? 'can' : ''} ${active ? 'active' : ''}`} disabled={!enabled && !active} onClick={onClick} title={hint}>
-      <span className="build-l">
-        {label} {k}
-      </span>
+    <button className={`build ${enabled ? 'can' : ''} ${active ? 'active' : ''}`} disabled={!enabled && !active} onClick={onClick} title={hint || (k ? 'The key in the corner is a keyboard shortcut, not a cost' : undefined)}>
+      <span className="build-l">{label}</span>
+      {k}
       <CostRow cost={cost} />
       {hint && !enabled ? <span className="build-need">{hint}</span> : <span className="build-left">{left} left</span>}
     </button>
@@ -1655,7 +1692,7 @@ function TradePanel({
       {expired ? (
         <div className="tp-expired">
           <p>
-            <b>Offer expired.</b> {G.players[counter!.from].name} moved on before your counter went out. You can send these terms as your own term sheet on your quarter.
+            <b>B2B Deal expired.</b> {G.players[counter!.from].name} moved on before your counter went out. You can send these terms as your own B2B Deal on your quarter.
           </p>
           <button className="btn wide" onClick={onClose}>
             OK
@@ -1698,7 +1735,7 @@ function TradePanel({
               onClose();
             }}
           >
-            {handSize(g) < 1 ? 'Pick what you give' : handSize(want) < 1 ? 'Pick what you want' : counter ? 'Send counter' : 'Send term sheet'}
+            {handSize(g) < 1 ? 'Pick what you give' : handSize(want) < 1 ? 'Pick what you want' : counter ? 'Send counter' : 'Send B2B Deal'}
           </button>
         </>
       ) : (
@@ -1715,13 +1752,13 @@ function BankTrade({ G, me, moves }: { G: G; me: string; moves: any; onDone?: ()
   const give = pick && hand[pick] >= bankRate(G, me, pick) ? pick : null;
   return (
     <div>
-      <p className="muted tp-hint">Give, then get 1. Accelerators (the 2:1 and 3:1 ports on the coast) give better rates once you build next to them.</p>
+      <p className="muted tp-hint">Give, then get 1. Accelerators on the coast, marked 2:1 and 3:1, give better rates once you build next to them.</p>
       <h3>Give</h3>
       <div className="res-grid">
         {RESOURCES.map((r) => {
           const rate = bankRate(G, me, r);
           return (
-            <button key={r} className={`res-pick ${give === r ? 'on' : ''}`} style={{ ['--c' as any]: SECTOR_COLOR[r] }} disabled={hand[r] < rate} onClick={() => setGive(r)} title={`${rate} ${RESOURCE_LABEL[r]} for 1`}>
+            <button key={r} className={`res-pick ${give === r ? 'on' : ''}`} style={{ ['--c' as any]: SECTOR_COLOR[r] }} disabled={hand[r] < rate} onClick={() => setGive(r)} title={`${resourceQty(rate, r)} for 1`}>
               <span><ResIcon r={r} /></span>
               {rate}:1
             </button>
