@@ -400,7 +400,7 @@ button {
   position: absolute;
   top: 64px;
   left: 12px;
-  width: 270px;
+  width: 340px;
   display: grid;
   gap: 8px;
   z-index: 4;
@@ -448,10 +448,9 @@ button {
 .pname {
   font-weight: 800;
   font-size: 15px;
-  line-height: 1.1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.15;
+  white-space: normal;
+  overflow: visible;
 }
 .you {
   font-size: 11px;
@@ -800,7 +799,8 @@ button {
   justify-items: center;
   cursor: pointer;
   min-width: 82px;
-  overflow: hidden;
+  overflow: visible;
+  position: relative;
 }
 .build:not(.can):not(.active) > :not(.build-need) {
   opacity: 0.5;
@@ -1314,9 +1314,10 @@ button {
   font-size: 11px;
   font-weight: 800;
   color: #a1140b;
-  line-height: 1.1;
-  max-width: 110px;
+  line-height: 1.15;
+  max-width: none;
   text-align: center;
+  white-space: normal;
 }
 .rules-table.classic td {
   padding: 4px 8px;
@@ -2044,7 +2045,27 @@ kbd {
     height: 36px;
     font-size: 18px;
   }
+  .player .avatar {
+    grid-row: 1 / span 2;
+    width: 32px;
+    height: 32px;
+  }
   .pinfo {
+    display: block;
+    min-width: 0;
+    grid-column: 2;
+  }
+  .pname {
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  .player .pval {
+    grid-column: 2;
+  }
+  .pstats {
+    display: none;
+  }
+  .you {
     display: none;
   }
   .pval {
@@ -2287,8 +2308,9 @@ kbd {
 /* keep the build strip a fixed width so the centre strip (dice, prompt, main action) always has room */
 @media (min-width: 821px) {
   .build {
-    width: 104px;
-    min-width: 0;
+    width: auto;
+    min-width: 112px;
+    max-width: 156px;
   }
   /* a lone icon means 1, so 4-cost Funding fits its button at every width */
   .build .chip-s.n1 {
@@ -2305,11 +2327,8 @@ kbd {
     padding: 2px 4px 2px 2px;
   }
   .build-need {
-    max-width: 98px;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    max-width: 118px;
+    white-space: normal;
   }
   .trade-btn {
     min-width: 72px;
@@ -2388,8 +2407,10 @@ kbd {
     padding: 8px 12px;
   }
   .build {
-    width: 92px;
-    padding: 4px 4px;
+    width: auto;
+    min-width: 118px;
+    max-width: 150px;
+    padding: 4px 6px;
   }
   .build .chip-s {
     font-size: 10px;
@@ -2627,6 +2648,7 @@ kbd {
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+  flex-wrap: wrap;
 }
 .fpick-head p {
   margin: 0 !important;
@@ -2640,7 +2662,7 @@ kbd {
 }
 .founders {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 8px;
   margin-bottom: 6px;
 }
@@ -2656,9 +2678,12 @@ kbd {
   border: 2px solid var(--ink);
   background: #faf8ff;
   border-radius: 14px;
-  padding: 9px 10px 9px 9px;
+  padding: 10px 12px 10px 10px;
   cursor: pointer;
   min-width: 0;
+  height: auto;
+  overflow: visible;
+  white-space: normal;
   transition: transform 0.12s ease;
 }
 .founder:hover {
@@ -2672,16 +2697,20 @@ kbd {
   display: grid;
   gap: 1px;
   min-width: 0;
+  padding-right: 18px;
 }
 .f-name {
   font-weight: 800;
   font-size: 15px;
-  line-height: 1.15;
+  line-height: 1.2;
+  white-space: normal;
+  overflow: visible;
 }
 .f-co {
   font-size: 12.5px;
   color: var(--ink-2);
-  line-height: 1.25;
+  line-height: 1.3;
+  white-space: normal;
 }
 .f-arch {
   color: var(--ink);
@@ -2690,18 +2719,20 @@ kbd {
 .f-style {
   font-size: 12.5px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
+  white-space: normal;
 }
 .f-tag {
   font-size: 12px;
   color: var(--ink-2);
-  line-height: 1.25;
+  line-height: 1.35;
   margin-top: 2px;
+  white-space: normal;
 }
 .f-check {
   position: absolute;
-  top: -7px;
-  right: -7px;
+  top: 6px;
+  right: 6px;
   width: 22px;
   height: 22px;
   border-radius: 50%;
@@ -2975,4 +3006,156 @@ kbd {
   margin-bottom: -20px;
   border-top: 2px dashed rgba(29, 22, 64, 0.2);
   z-index: 1;
+}
+
+/* Primary actions stay above the daily and challenge cards. */
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.home-actions .btn.big {
+  flex: 1 1 auto;
+}
+.home-actions .link {
+  flex: none;
+  padding: 8px 4px;
+}
+.home-size {
+  margin: 0;
+  flex: none;
+}
+.home-panel.picking {
+  width: min(920px, calc(100% - 32px));
+}
+.field-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.field-count {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.field-count.at-limit {
+  color: var(--red);
+}
+.phidden {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: #6b4e16;
+  background: #fff3c4;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+.build .keycap {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  margin: 0;
+  opacity: 1;
+  background: #fff;
+  border-color: var(--ink);
+  box-shadow: 1px 1px 0 var(--ink);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 4px 2px;
+}
+.build-l {
+  padding-right: 16px;
+}
+.keycap {
+  background: #fff;
+  border-color: var(--ink);
+  box-shadow: 1px 1px 0 var(--ink);
+  opacity: 1;
+}
+
+@media (max-height: 860px) {
+  .home-panel {
+    margin: 10px 0 12px max(12px, 4vw);
+    padding: 14px 18px 12px;
+  }
+  .title {
+    font-size: 44px;
+  }
+  .tagline {
+    font-size: 16px;
+    margin: 4px 0 10px;
+  }
+  .field {
+    margin-bottom: 8px;
+    gap: 4px;
+  }
+  .field input {
+    padding: 7px 10px;
+  }
+  .mode {
+    padding-top: 8px;
+    margin-top: 8px;
+  }
+  .mode.daily {
+    padding: 10px 12px;
+  }
+  .challenge-banner {
+    padding: 10px 12px;
+    margin: 4px 0 10px;
+  }
+}
+@media (min-width: 1000px) {
+  .home-panel.picking .founders {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .home-panel.picking .f-tag {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 900px) {
+  .founders,
+  .fpick.compact .founders {
+    grid-template-columns: 1fr 1fr;
+  }
+  .home-panel.picking {
+    padding: 12px 14px 10px;
+  }
+  .home-panel.picking .title {
+    font-size: 36px;
+  }
+  .home-panel.picking .tagline {
+    margin: 2px 0 6px;
+    font-size: 15px;
+  }
+  .home-panel.picking .field {
+    margin-bottom: 6px;
+  }
+  .home-panel.picking .founder {
+    padding: 7px 8px;
+    gap: 6px;
+  }
+  .home-panel.picking .founders {
+    gap: 6px;
+  }
+  .home-panel.picking .f-tag,
+  .home-panel.picking .f-style,
+  .home-panel.picking .f-co {
+    line-height: 1.2;
+  }
+  .home-panel.picking .fpick-head {
+    margin-bottom: 4px;
+  }
+  .home-panel.picking {
+    width: min(920px, calc(100% - 24px));
+  }
+  .f-tag {
+    display: block;
+  }
 }

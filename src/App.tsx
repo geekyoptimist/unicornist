@@ -19,7 +19,7 @@ import { getSpeed } from './ui/prefs';
 import { RulesModal } from './ui/Rules';
 import { PLAYER_COLORS, money } from './ui/theme';
 import { sfx } from './ui/sound';
-import { Run, Challenge, setRun, runFromLocation, clearLocationRun, dailySetup, dailyState, liveStreak, getStartup, setStartup, randomStartup, rivalState, nemesis, trophyCount, getRun, runMode, formatDailyCountdown, msUntilNextDaily } from './ui/run';
+import { Run, Challenge, setRun, runFromLocation, clearLocationRun, dailySetup, dailyState, liveStreak, getStartup, setStartup, randomStartup, rivalState, nemesis, trophyCount, getRun, runMode, formatDailyCountdown, msUntilNextDaily, ordinal } from './ui/run';
 import { resolveServerUrl } from './ui/origins';
 import { analyticsEnabled, track } from './ui/analytics';
 
@@ -250,12 +250,11 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
       <div className="hero-board" aria-hidden>
         <HeroBoard />
       </div>
-      <main className="home-panel">
+      <main className={`home-panel ${pickOpen ? 'picking' : ''}`}>
         <h1 className="title">
           Unicornist<span className="title-horn">🦄</span>
         </h1>
         <p className="tagline">Build startups. Dodge Hacks. Race to a $1B IPO.</p>
-        {linked.challenge && <ChallengeBanner ch={linked.challenge} onAccept={startChallenge} />}
         <div className="field-row">
           <label className="field">
             <span>Your founder name</span>
@@ -264,11 +263,16 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
           <label className="field">
             <span className="field-label-row">
               Your startup
-              <button type="button" className="link tiny" onClick={() => setStartupName(randomStartup())} title="Suggest a name" aria-label="Suggest a startup name">
-                🎲 suggest
-              </button>
+              <span className="field-meta">
+                <span className={`field-count ${startup.length >= 24 ? 'at-limit' : ''}`} id="startup-count">
+                  {startup.length}/24
+                </span>
+                <button type="button" className="link tiny" onClick={() => setStartupName(randomStartup())} title="Suggest a name" aria-label="Suggest a startup name">
+                  🎲 suggest
+                </button>
+              </span>
             </span>
-            <input value={startup} maxLength={24} placeholder="e.g. Rocketly" onChange={(e) => setStartupName(e.target.value)} />
+            <input value={startup} maxLength={24} aria-describedby="startup-count" placeholder="e.g. Rocketly" title="24 characters max" onChange={(e) => setStartupName(e.target.value)} />
           </label>
         </div>
 
@@ -277,6 +281,30 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
             Resume your game vs {saved.seats.filter((x) => x.isBot).length} bots
           </button>
         )}
+        <div className="home-actions">
+          <button className="btn primary big" onClick={startSolo} disabled={picked.length < 2}>
+            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${listFirst(picked)}`}
+          </button>
+          {ONLINE_ENABLED && (
+            <>
+              <div className="seg home-size">
+                {[3, 4].map((n) => (
+                  <button key={n} className={`seg-b ${friendsSize === n ? 'on' : ''}`} onClick={() => setFriendsSize(n)}>
+                    {n} players
+                  </button>
+                ))}
+              </div>
+              <button className="btn big" onClick={createRoom} disabled={busy}>
+                {busy ? wake || 'Creating room…' : 'Create a room'}
+              </button>
+            </>
+          )}
+          <button className="link" onClick={() => setRules(true)}>
+            How to play
+          </button>
+        </div>
+        {linked.challenge && <ChallengeBanner ch={linked.challenge} onAccept={startChallenge} />}
+        {!linked.challenge?.day && !pickOpen && (
         <section className={`mode daily ${linked.daily ? 'glow' : ''}`}>
           <div className="daily-head">
             <h2>
@@ -288,7 +316,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
               </span>
             )}
           </div>
-          <p className="muted">Same board, same dice and same rivals for everyone today. Your first finish counts.</p>
+          <p className="muted">Same board, same dice and same rivals for everyone today. Only your first game counts.</p>
           <DailyCountdown />
           <div className="daily-rivals">
             {daily.bots.map((id) => (
@@ -300,18 +328,16 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
           </div>
           {dailyDone && (
             <p className="daily-done">
-              Today: {dailyDone.won ? `IPO in ${dailyDone.quarters} quarters 🦄` : `$${dailyDone.val * 100}M, finished #${dailyDone.rank}`}. Replays are just for fun.
+              Today: {dailyDone.won ? `IPO in ${dailyDone.quarters} quarters 🦄` : `$${dailyDone.val * 100}M, finished ${ordinal(dailyDone.rank)}`}. Replays are just for fun.
             </p>
           )}
           <button className={`btn ${dailyDone ? '' : 'primary'} big wide`} onClick={startDaily}>
             {dailyDone ? 'Replay today’s board' : 'Play today’s board'}
           </button>
         </section>
+        )}
         <section className="mode">
           <h2>Play vs founder bots</h2>
-          <button className="btn primary big wide" onClick={startSolo} disabled={picked.length < 2}>
-            {picked.length < 2 ? 'Pick at least 2 rivals' : `Play vs ${listFirst(picked)}`}
-          </button>
           <button type="button" className="btn wide change-rivals" onClick={() => setPickOpen((o) => !o)} aria-expanded={pickOpen}>
             {pickOpen ? 'Done choosing rivals' : 'Change rivals and options'}
           </button>
@@ -336,23 +362,10 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
         {ONLINE_ENABLED && (
           <section className="mode">
             <h2>Play with friends</h2>
-            <p className="muted">Get a link to share. Empty seats are filled with bots when you start. Rooms are temporary: a sleep or a restart clears them.</p>
-            <div className="seg">
-              {[3, 4].map((n) => (
-                <button key={n} className={`seg-b ${friendsSize === n ? 'on' : ''}`} onClick={() => setFriendsSize(n)}>
-                  {n} players
-                </button>
-              ))}
-            </div>
-            <button className="btn big wide" onClick={createRoom} disabled={busy}>
-              {busy ? wake || 'Creating room…' : 'Create a room'}
-            </button>
+            <p className="muted">Get a link to share. Empty seats are filled with bots when you start. Rooms can disappear after a server restart.</p>
             {err && <p className="err">{err}</p>}
           </section>
         )}
-        <button className="link" onClick={() => setRules(true)}>
-          How to play
-        </button>
         {analyticsEnabled() && <p className="disclaimer">Cookieless analytics counts games, not people. No account and no cookies.</p>}
       </main>
       {rules && <RulesModal onClose={() => setRules(false)} />}
@@ -449,7 +462,7 @@ function ChallengeBanner({ ch, onAccept }: { ch: Challenge; onAccept: () => void
   const s = ch.score;
   return (
     <section className="challenge-banner" aria-label="Challenge">
-      <p className="cb-kicker">{ch.day ? `Daily #${ch.day} challenge` : 'You’ve been challenged'}</p>
+      <p className="cb-kicker">{ch.day ? `Daily Board #${ch.day}` : 'You’ve been challenged'}</p>
       <p className="cb-title">
         <b>{ch.by}</b>
         {ch.startup ? ` (${ch.startup})` : ''} {s.won ? `IPO’d in ${s.quarters} quarters.` : `reached $${s.val * 100}M.`} Can you beat it?
@@ -479,7 +492,7 @@ function DailyCountdown() {
     const id = setInterval(tick, 15000);
     return () => clearInterval(id);
   }, []);
-  return <p className="daily-countdown">New board in {label} UTC</p>;
+  return <p className="daily-countdown">New board in {label}</p>;
 }
 
 function UniBoard(props: BoardProps<G> & ExtraProps) {
@@ -802,7 +815,7 @@ function RoomLobby(props: BoardProps<G> & ExtraProps) {
       </div>
       <main className="home-panel narrow">
         <h1 className="title small">Room lobby</h1>
-        <p className="muted">Send this link to friends. They join with one click, no sign-up. Rooms are temporary and do not survive a server restart.</p>
+        <p className="muted">Send this link to friends. They join with one click, no sign-up. Rooms can disappear after a server restart.</p>
         <div className="invite">
           <input readOnly value={inviteUrl} onFocus={(e) => e.currentTarget.select()} />
           <button

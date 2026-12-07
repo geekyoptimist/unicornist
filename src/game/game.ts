@@ -33,10 +33,12 @@ import {
   RD_LABEL,
   RESOURCES,
   SECTOR_LABEL,
+  Offer,
   RESOURCE_LABEL,
   Resource,
   emptyHand,
   handSize,
+  resourceQty,
   newStats,
   PlayerStats,
 } from './types';
@@ -106,8 +108,25 @@ const possessive = (G: G, pid: string) => (isYou(G, pid) ? 'your' : `${nameOf(G,
 
 function handText(h: Hand) {
   return RESOURCES.filter((r) => h[r] > 0)
-    .map((r) => `${h[r]} ${RESOURCE_LABEL[r]}`)
+    .map((r) => resourceQty(h[r], r))
     .join(', ');
+}
+
+/** Move the cards and write the closed-deal line. False when someone can no longer pay. */
+function closeDeal(G: G, o: Offer, giver: string, taker: string, actor: string): boolean {
+  const gh = G.players[giver]?.hand;
+  const th = G.players[taker]?.hand;
+  if (!gh || !th || !canAfford(gh, o.give) || !canAfford(th, o.want)) return false;
+  for (const r of RESOURCES) {
+    gh[r] += o.want[r] - o.give[r];
+    th[r] += o.give[r] - o.want[r];
+  }
+  st(G, giver).trades += 1;
+  st(G, taker).trades += 1;
+  log(G, actor, `B2B Deal: ${says(G, giver, 'gives', 'give')} ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
+  fx(G, { type: 'trade', pid: actor, data: { a: giver, b: taker } });
+  clearOffers(G);
+  return true;
 }
 
 /** Stats counters for a player, filling in any an older saved game lacks. Bookkeeping only. */
@@ -428,9 +447,9 @@ export const Unicornist: Game<G, any, SetupData> = {
           p.hand[s] += 1;
           G.bank[s] -= 1;
         }
-        log(G, playerID, `${says(G, playerID, 'raises', 'raise')} a second Funding and ${vb(G, playerID, 'collects', 'collect')} ${handText(got) || 'nothing'}.`, 'build');
+        log(G, playerID, `${says(G, playerID, 'closes', 'close')} a second Funding round and ${vb(G, playerID, 'collects', 'collect')} ${handText(got) || 'nothing'}.`, 'build');
         fx(G, { type: 'revenue', data: { roll: 0, hits: G.board.vertices[vid].hexes.filter((h) => G.board.hexes[h].sector !== 'saturated').map((h) => ({ hex: h, pid: playerID, res: G.board.hexes[h].sector, n: 1 })), gains: { [playerID]: got } } });
-      } else log(G, playerID, `${says(G, playerID, 'places', 'place')} a Funding.`, 'build');
+      } else log(G, playerID, `${says(G, playerID, 'closes', 'close')} a Funding round.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'funding', vertex: vid } });
     },
 
@@ -578,7 +597,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       p.piecesLeft.unicorn -= 1;
       p.piecesLeft.funding += 1;
       st(G, playerID).built += 1;
-      log(G, playerID, `${says(G, playerID, 'upgrades', 'upgrade')} to a Unicorn (+$100M).`, 'build');
+      log(G, playerID, `${says(G, playerID, 'upgrades', 'upgrade')} to a Unicorn ($200M total, +$100M).`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'unicorn', vertex: vid } });
       checkWin(G, playerID);
     },
@@ -632,7 +651,7 @@ export const Unicornist: Game<G, any, SetupData> = {
           }
           p.hand[r] += total;
           st(G, playerID).takeover = Math.max(st(G, playerID).takeover, total);
-          log(G, playerID, `${says(G, playerID, 'launches', 'launch')} a Hostile Takeover and ${vb(G, playerID, 'takes', 'take')} ${total} ${RESOURCE_LABEL[r]}${from.length ? ` (${from.join(', ')})` : ''}.`, 'rd');
+          log(G, playerID, `${says(G, playerID, 'launches', 'launch')} a Hostile Takeover and ${vb(G, playerID, 'takes', 'take')} ${resourceQty(total, r)}${from.length ? ` (${from.join(', ')})` : ''}.`, 'rd');
         } else if (type === 'hackathon') {
           const remaining = p.piecesLeft.feature;
           if (remaining < 1 || legalFeatures(G, playerID).length < 1) return INVALID_MOVE;
@@ -683,7 +702,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       p.hand[get] += 1;
       G.bank[get] -= 1;
       st(G, playerID).bankTrades += 1;
-      log(G, playerID, `${says(G, playerID, 'trades', 'trade')} ${rate} ${RESOURCE_LABEL[give]} on the Open Market for 1 ${RESOURCE_LABEL[get]}.`, 'trade');
+      log(G, playerID, `${says(G, playerID, 'trades', 'trade')} ${resourceQty(rate, give)} on the Open Market for ${resourceQty(1, get)}.`, 'trade');
       fx(G, { type: 'trade', pid: playerID, data: { bank: true } });
     },
 
@@ -696,7 +715,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (RESOURCES.some((r) => g[r] > 0 && w[r] > 0)) return INVALID_MOVE;
       if (G.offers.filter((o) => o.from === playerID).length >= 3) G.offers.shift();
       const id = G.nextOfferId++;
-      G.offers.push({ id, from: playerID, to: 'all', give: g, want: w, responses: {} });
+      G.offers.push({ id, from: playerID, to: 'all', give: g, want: w, responses: {}, openedAt: Date.now() });
     },
 
     respondOffer: {
@@ -705,8 +724,21 @@ export const Unicornist: Game<G, any, SetupData> = {
       move: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
         const o = G.offers.find((x) => x.id === offerId);
         if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
-        if (accept && !canAfford(G.players[playerID].hand, o.want)) return INVALID_MOVE;
+        if (accept && !canAfford(G.players[playerID].hand, o.want)) {
+          log(G, playerID, `B2B Deal failed: ${says(G, playerID, "can't", "can't")} pay ${handText(o.want)}.`, 'trade');
+          return INVALID_MOVE;
+        }
         o.responses[playerID] = accept ? 'accept' : 'decline';
+        if (!accept) {
+          log(G, playerID, `${says(G, playerID, 'declines', 'decline')} the B2B Deal.`, 'trade');
+          return;
+        }
+        log(G, playerID, `${says(G, playerID, 'accepts', 'accept')} the B2B Deal.`, 'trade');
+        // A human Accept closes immediately. Leaving it for the bot's next tick dropped the deal
+        // when that tick was stale or the sheet had already been withdrawn, with no log and no cards moved.
+        if (!G.players[playerID].isBot && o.from === ctx.currentPlayer) {
+          if (!closeDeal(G, o, o.from, playerID, playerID)) log(G, playerID, `B2B Deal failed: the cards were no longer there.`, 'trade');
+        }
       },
     },
 
@@ -725,14 +757,16 @@ export const Unicornist: Game<G, any, SetupData> = {
         G.offers = G.offers.filter((x) => !(x.from === playerID && x.counterTo === offerId));
         base.responses[playerID] = 'decline';
         const id = G.nextOfferId++;
-        G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId });
+        G.offers.push({ id, from: playerID, to: ctx.currentPlayer, give: g, want: w, responses: {}, counterTo: offerId, openedAt: Date.now() });
         log(G, playerID, `${says(G, playerID, 'counters', 'counter')}: ${handText(g)} for ${handText(w)}.`, 'trade');
       },
     },
 
     /** The active player closes a deal: with an accepter of their own offer, or by accepting a counter. */
     // Runs on the server only: the client can't see the partner's hand, so its check would always fail.
+    // ignoreStaleStateID: a human Accept lands in the same moment and must not throw this close away.
     acceptOffer: {
+      ignoreStaleStateID: true,
       move: ({ G, ctx, playerID }: MoveCtx, offerId: number, withPid?: string) => {
         if (G.stage !== 'main' || !isCurrent(ctx, playerID)) return INVALID_MOVE;
         const o = G.offers.find((x) => x.id === offerId);
@@ -746,18 +780,10 @@ export const Unicornist: Game<G, any, SetupData> = {
           giver = o.from;
           taker = playerID;
         } else return INVALID_MOVE;
-        const gh = G.players[giver].hand;
-        const th = G.players[taker].hand;
-        if (!canAfford(gh, o.give) || !canAfford(th, o.want)) return INVALID_MOVE;
-        for (const r of RESOURCES) {
-          gh[r] += o.want[r] - o.give[r];
-          th[r] += o.give[r] - o.want[r];
+        if (!closeDeal(G, o, giver, taker, playerID)) {
+          log(G, playerID, `B2B Deal failed: someone could no longer pay.`, 'trade');
+          return INVALID_MOVE;
         }
-        st(G, giver).trades += 1;
-        st(G, taker).trades += 1;
-        log(G, playerID, `B2B Deal: ${says(G, giver, 'gives', 'give')} ${handText(o.give)} to ${nameOf(G, taker)} for ${handText(o.want)}.`, 'trade');
-        fx(G, { type: 'trade', pid: playerID, data: { a: giver, b: taker } });
-        clearOffers(G);
       },
       client: false,
     },
@@ -770,8 +796,8 @@ export const Unicornist: Game<G, any, SetupData> = {
         const o = G.offers.find((x) => x.id === offerId);
         if (!o || (o.from !== playerID && o.to !== playerID)) return INVALID_MOVE;
         G.offers = G.offers.filter((x) => x.id !== offerId && x.counterTo !== offerId);
-        // Offers and withdrawals stay out of the log (only closed deals are history), as on other online tables
         if (o.to === playerID) log(G, playerID, `${says(G, playerID, 'declines', 'decline')} ${possessive(G, o.from)} counter.`, 'trade');
+        else log(G, playerID, `${says(G, playerID, 'withdraws', 'withdraw')} the B2B Deal.`, 'trade');
       },
     },
 

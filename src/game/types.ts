@@ -15,6 +15,20 @@ export const RESOURCE_LABEL: Record<Resource, string> = {
   ip: 'IP',
 };
 
+/** Count of one. "Users" is the only label that changes; the others are already singular or mass nouns. */
+export const RESOURCE_ONE: Record<Resource, string> = {
+  cash: 'Cash',
+  code: 'Code',
+  talent: 'Talent',
+  users: 'User',
+  ip: 'IP',
+};
+
+/** "1 User", "2 Users", "1 Code". */
+export function resourceQty(n: number, r: Resource): string {
+  return `${n} ${n === 1 ? RESOURCE_ONE[r] : RESOURCE_LABEL[r]}`;
+}
+
 export const SECTOR_LABEL: Record<SectorType, string> = {
   cash: 'Cash',
   code: 'Code',
@@ -93,7 +107,7 @@ export const RD_LABEL: Record<RDType, string> = {
 
 export const RD_TEXT: Record<RDType, string> = {
   hacker: 'Move the Hack to another tile and steal 1 card from a founder there. Can be played before you roll.',
-  patent: '+1 Valuation ($100M). Stays hidden until the game ends.',
+  patent: '+1 Valuation ($100M). Hidden from rivals until the game ends. On your score it is marked as hidden.',
   grant: 'Take any 2 resources from the Open Market.',
   hackathon: 'Build 2 Features for free right away.',
   takeover: 'Name a resource. Every rival hands you all of it.',
@@ -147,6 +161,8 @@ export interface Offer {
   want: Hand; // what `from` receives
   responses: Record<string, 'accept' | 'decline'>;
   counterTo?: number; // id of the offer this counters
+  /** Wall-clock ms when the sheet was sent. The open window is real time, not bot-speed time. */
+  openedAt?: number;
 }
 
 export interface LogEntry {
