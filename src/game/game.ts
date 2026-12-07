@@ -242,9 +242,12 @@ function produce(G: G, roll: number, notes: [string, LogEntry['kind']][]): strin
     s.bestHaul = Math.max(s.bestHaul, n);
   }
   const blocked = G.board.hexes.find((h) => h.id === G.hack && h.demand === roll);
-  if (blocked) notes.push([`The Hack blocks the ${roll} on the ${SECTOR_LABEL[blocked.sector]} tile.`, 'hack']);
+  const blockedLine = blocked ? `The Hack blocks the ${roll} on the ${SECTOR_LABEL[blocked.sector]} tile.` : '';
+  // Someone was still paid: keep the block as its own line. Nobody was paid because of the Hack: say so in the roll line.
+  if (blocked && Object.keys(gains).length) notes.push([blockedLine, 'hack']);
   fx(G, { type: 'revenue', data: { roll, hits: hexHits.filter((h) => gains[h.pid]), gains } });
   const pids = G.order.filter((p) => gains[p]);
+  if (!pids.length && blocked) return `nobody collects. ${blockedLine}`;
   return pids.length ? pids.map((p) => `${nameOf(G, p)} +${handText(gains[p])}`).join(' · ') : 'nobody collects';
 }
 
@@ -458,6 +461,7 @@ export const Unicornist: Game<G, any, SetupData> = {
       if (!G.board.edges[eid] || !featureEdgeLegal(G, playerID, eid, G.setupLastVertex)) return INVALID_MOVE;
       G.features[eid] = playerID;
       G.players[playerID].piecesLeft.feature -= 1;
+      log(G, playerID, `${says(G, playerID, 'ships', 'ship')} a Feature.`, 'build');
       fx(G, { type: 'build', pid: playerID, data: { kind: 'feature', edge: eid } });
       G.setupIndex += 1;
       G.setupLastVertex = null;

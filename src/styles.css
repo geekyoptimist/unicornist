@@ -2122,6 +2122,21 @@ kbd {
     bottom: calc(var(--dock-h, 210px) + 2px);
     max-height: calc(100% - var(--dock-h, 210px) - 120px);
   }
+  /* The trade sheet stays a short strip above the dock. A tall sheet was covering the island. */
+  .side.has-trade {
+    height: 190px;
+    max-height: 190px;
+    overflow: hidden;
+  }
+  .side.has-trade .log {
+    display: none;
+  }
+  .side.has-trade .trade-dock,
+  .side.has-trade .trade-panel {
+    max-height: 190px;
+    min-height: 0;
+    overflow: auto;
+  }
   .log-toggle {
     display: none;
   }
@@ -2247,7 +2262,7 @@ kbd {
   }
   .build {
     min-width: 0;
-    min-height: 50px;
+    min-height: 62px;
     padding: 3px 2px;
     gap: 2px;
   }
@@ -2258,11 +2273,15 @@ kbd {
     display: none;
   }
   .build-need {
-    font-size: 10.5px;
-    white-space: nowrap;
+    font-size: 10px;
+    white-space: normal;
     overflow: hidden;
-    text-overflow: ellipsis;
+    text-overflow: unset;
     max-width: 100%;
+    line-height: 1.15;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
   .build .cost {
     justify-content: center;
@@ -2302,9 +2321,15 @@ kbd {
     min-height: 36px;
   }
   .toast {
-    top: 112px;
-    max-width: 92vw;
+    top: 178px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: none;
     text-align: center;
+    white-space: normal;
+    line-height: 1.25;
+    border-radius: 16px;
   }
   .recenter {
     width: 44px;
