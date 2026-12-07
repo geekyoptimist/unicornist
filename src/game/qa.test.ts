@@ -3,7 +3,7 @@ import { Client } from 'boardgame.io/client';
 import { INVALID_MOVE } from 'boardgame.io/core';
 import type { Ctx } from 'boardgame.io';
 import { Unicornist, withSetup } from './game';
-import { updateBoardControl, updatePMF, valuation } from './rules';
+import { featureEdgeLegal, updateBoardControl, updatePMF, valuation, vertexFree } from './rules';
 import { emptyHand, resourceQty, type G, type Hand } from './types';
 import { botStep, newMemory, offerWindowOpen, MIN_OFFER_OPEN_MS } from '../bots/bot';
 import { getSpeed, setSpeed } from '../ui/prefs';
@@ -222,3 +222,36 @@ function featurePath(G: G, n: number, skip: Set<number> = new Set()): number[] {
   }
   throw new Error(`no feature path of ${n}`);
 }
+
+describe('playtest log lines', () => {
+  it('records the Feature placed in the seed round', () => {
+    const { G, ctx } = table();
+    const vid = G.board.vertices.find((v) => vertexFree(G, v.id))!.id;
+    G.stage = 'setupFunding';
+    G.setupIndex = 0;
+    G.log = [];
+    call('placeFunding', G, ctx, '0', [vid]);
+    const eid = G.board.vertices[vid].edges.find((e) => featureEdgeLegal(G, '0', e, vid))!;
+    call('placeFeature', G, ctx, '0', [eid]);
+    expect(G.log.some((l) => l.text === 'You ship a Feature.')).toBe(true);
+  });
+
+  it('says the Hack is why a roll paid nobody, in that same line', () => {
+    const { G, ctx } = table();
+    const hex = G.board.hexes.find((h) => h.demand && h.sector !== 'saturated')!;
+    const vid = hex.vertices[0];
+    G.buildings = { [vid]: { owner: '0', kind: 'funding' } };
+    G.hack = hex.id;
+    G.stage = 'preroll';
+    G.log = [];
+    const a = Math.max(1, Math.min(6, hex.demand! - 1));
+    const b = hex.demand! - a;
+    let i = 0;
+    const dice = [a, b];
+    call('roll', G, ctx, '0', [], { D6: () => dice[i++], Number: () => 0.2 });
+    const roll = G.log.find((l) => l.text.includes('roll'));
+    expect(roll?.text).toContain('nobody collects');
+    expect(roll?.text).toContain(`Hack blocks the ${hex.demand}`);
+    expect(G.log.filter((l) => l.text.includes('Hack blocks'))).toHaveLength(1);
+  });
+});

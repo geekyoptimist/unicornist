@@ -303,6 +303,11 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
             How to play
           </button>
         </div>
+        {linked.badChallenge && (
+          <p className="err" role="status">
+            This challenge link is not valid. You can still play a normal game.
+          </p>
+        )}
         {linked.challenge && <ChallengeBanner ch={linked.challenge} onAccept={startChallenge} />}
         {!linked.challenge?.day && !pickOpen && (
         <section className={`mode daily ${linked.daily ? 'glow' : ''}`}>

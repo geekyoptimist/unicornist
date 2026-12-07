@@ -222,13 +222,14 @@ export const challengeUrl = (c: Challenge) => `${SITE()}?c=${encodeChallenge(c)}
 export const dailyUrl = () => `${SITE()}?daily`;
 
 /** Reads a challenge or daily request from the address bar (query string, so link previews work). */
-export function runFromLocation(): { challenge?: Challenge; daily?: boolean } {
+export function runFromLocation(): { challenge?: Challenge; daily?: boolean; badChallenge?: boolean } {
   if (typeof location === 'undefined') return {};
   const q = new URLSearchParams(location.search);
   const c = q.get('c');
   if (c) {
     const ch = decodeChallenge(c);
-    if (ch) return { challenge: ch };
+    if (ch) return { challenge: ch, daily: q.has('daily') };
+    return { badChallenge: true, daily: q.has('daily') };
   }
   if (q.has('daily')) return { daily: true };
   return {};
