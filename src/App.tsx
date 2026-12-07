@@ -366,6 +366,7 @@ function Home({ onSolo, onRoom, onResume }: { onSolo: (s: SeatConfig[], o: Parti
             {err && <p className="err">{err}</p>}
           </section>
         )}
+        <p className="disclaimer home-legal">{PARODY_DISCLAIMER}</p>
         {analyticsEnabled() && <p className="disclaimer">Cookieless analytics counts games, not people. No account and no cookies.</p>}
       </main>
       {rules && <RulesModal onClose={() => setRules(false)} />}

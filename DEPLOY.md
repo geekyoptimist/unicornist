@@ -95,6 +95,7 @@ Plausible only shows a custom event after you add a custom-event goal with that 
 | `share_card_opened` | The results modal opens (the share card is on it) | `mode`, `result` |
 | `share_text_copied` | Copy result on a Daily finish | `mode` |
 | `share_x_clicked` | Post on X | `result`, `mode` |
+| `share_linkedin_clicked` | Share on LinkedIn | `result`, `mode` |
 | `challenge_opened` | A `?c=` link is opened | `kind` (`daily` or `free`) |
 
 Cloudflare Web Analytics (the beacon token from the zone, or from the Pages project, Web Analytics) is the page-view count only. It will not list those events. Use it only if you do not need the funnel.

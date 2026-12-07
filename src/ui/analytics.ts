@@ -15,6 +15,7 @@ export const ANALYTICS_EVENTS = {
   shareCardOpened: 'share_card_opened',
   shareTextCopied: 'share_text_copied',
   shareXClicked: 'share_x_clicked',
+  shareLinkedInClicked: 'share_linkedin_clicked',
   challengeOpened: 'challenge_opened',
 } as const;
 

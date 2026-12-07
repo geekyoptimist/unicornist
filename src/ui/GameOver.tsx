@@ -362,7 +362,9 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
     if (iWon) return `${who} at ${money(valuation(G, pov))} in ${minutes} min on Unicornist${rivalNames.length ? `, beating ${listNames(rivalNames)}` : ''}.${stat}${dare}`;
     return `${winner.name} beat me to IPO on Unicornist. I got to ${money(valuation(G, pov))}.${stat}${viral?.link ? ' Can you do better? Same board:' : ' Rematch?'}`;
   }, [iWon]); // eslint-disable-line react-hooks/exhaustive-deps
-  const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(viral?.link || SITE())}`;
+  const shareUrl = viral?.link || SITE();
+  const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
+  const linkedIn = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`;
   const winnerPersona = winner.persona ? PERSONA_BY_ID[winner.persona] : null;
   const canCopy = typeof window !== 'undefined' && 'ClipboardItem' in window && !!navigator.clipboard?.write;
 
@@ -475,6 +477,9 @@ export function GameOver({ G, me, minutes, onExit, spectator }: { G: G; me: stri
                 onClick={() => track('share_x_clicked', { result: iWon && !spectator ? 'win' : 'loss', mode: runMode(getRun()) })}
               >
                 Post on X
+              </a>
+              <a className="btn big" href={linkedIn} target="_blank" rel="noreferrer" onClick={() => track('share_linkedin_clicked', { result: iWon && !spectator ? 'win' : 'loss', mode: runMode(getRun()) })}>
+                Share on LinkedIn
               </a>
               {img && (
                 <a className="btn big" href={img} download="unicornist-ipo.png">

@@ -45,6 +45,6 @@ describe('analytics', () => {
     expect(scripts[0].dataset.websiteId).toBe('site-id');
     expect(scripts[0].src).toContain('umami');
     expect(win.document.cookie).toBe('');
-    expect(Object.keys(ANALYTICS_EVENTS)).toEqual(['gameStarted', 'gameFinished', 'dailyPlayed', 'shareCardOpened', 'shareTextCopied', 'shareXClicked', 'challengeOpened']);
+    expect(Object.keys(ANALYTICS_EVENTS)).toEqual(['gameStarted', 'gameFinished', 'dailyPlayed', 'shareCardOpened', 'shareTextCopied', 'shareXClicked', 'shareLinkedInClicked', 'challengeOpened']);
   });
 });
