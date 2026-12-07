@@ -8,7 +8,7 @@ import { Tile } from './board3d/tiles';
 import { Plane, Raycaster, Vector2, Vector3 } from 'three';
 import { type Arrival, hackSpot, DropIn, FeaturePiece, FundingPiece, TheHack, UnicornPiece } from './board3d/pieces';
 import { Effects, spawnEffect } from './board3d/effects';
-import { EdgeMarker, VertexMarker } from './board3d/markers';
+import { EdgeMarker, VertexMarker, pickedRecently } from './board3d/markers';
 import { Floater, FloaterSprite } from './board3d/floaters';
 import { Ocean } from './board3d/environment';
 import { Harbors } from './board3d/ports';
@@ -241,7 +241,14 @@ function CameraRig({ G, inset, recenterKey, onHexClick, snap, intro, showcase }:
         const dd = Math.hypot(h.x - hit.x, h.y - hit.z);
         if (dd < bd) [best, bd] = [h.id, dd];
       }
-      if (best >= 0 && bd < spacing * 0.55) cb.current(best);
+      if (!(best >= 0 && bd < spacing * 0.55)) return;
+      const hexId = best;
+      // Marker clicks land in this same pointerup (or the click just before it).
+      // Wait a frame so a legal placement can mark itself before we explain a miss.
+      requestAnimationFrame(() => {
+        if (pickedRecently()) return;
+        cb.current?.(hexId);
+      });
     };
     const onCancel = () => {
       pointers = Math.max(0, pointers - 1);

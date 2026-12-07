@@ -725,7 +725,7 @@ export const Unicornist: Game<G, any, SetupData> = {
     respondOffer: {
       // Sent by players who are not on turn, often at the same moment: apply it even if the state moved on.
       ignoreStaleStateID: true,
-      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean) => {
+      move: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean, auto?: 'cantpay' | 'extra') => {
         const o = G.offers.find((x) => x.id === offerId);
         if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
         if (accept && !canAfford(G.players[playerID].hand, o.want)) {
@@ -734,7 +734,11 @@ export const Unicornist: Game<G, any, SetupData> = {
         }
         o.responses[playerID] = accept ? 'accept' : 'decline';
         if (!accept) {
-          log(G, playerID, `${says(G, playerID, 'declines', 'decline')} the B2B Deal.`, 'trade');
+          // The client turns down sheets it never showed (can't pay, or a second sheet from the same
+          // bot this quarter). That is not the player pressing Decline, so the log must not say they did.
+          if (auto === 'cantpay') log(G, playerID, `${says(G, playerID, 'passes', 'pass')} on the B2B Deal. Not enough of the cards they asked for.`, 'trade');
+          else if (auto === 'extra') log(G, playerID, `${says(G, playerID, 'passes', 'pass')} on another B2B Deal from ${nameOf(G, o.from)} this quarter.`, 'trade');
+          else log(G, playerID, `${says(G, playerID, 'declines', 'decline')} the B2B Deal.`, 'trade');
           return;
         }
         log(G, playerID, `${says(G, playerID, 'accepts', 'accept')} the B2B Deal.`, 'trade');
