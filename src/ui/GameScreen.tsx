@@ -255,7 +255,10 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
     let next: BoardInset;
     if (W <= 820) {
       const top = Math.max(topRef.current?.getBoundingClientRect().bottom ?? 0, playersRef.current?.getBoundingClientRect().bottom ?? 0) + 4;
-      next = { top, right: 4, bottom, left: 4 };
+      // The trade sheet sits on top of the board. Count it as covered space so the island, harbors included, stays above it.
+      const side = sideRef.current?.getBoundingClientRect();
+      const sheet = side && side.height > 24 && side.top < (dock?.top ?? H) ? Math.max(0, H - side.top) + 8 : 0;
+      next = { top, right: 4, bottom: Math.max(bottom, sheet), left: 4 };
     } else {
       const top = (topRef.current?.getBoundingClientRect().bottom ?? 52) + 6;
       const left = (playersRef.current?.getBoundingClientRect().right ?? 282) + 10;
@@ -270,7 +273,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   useLayoutEffect(() => {
     measure();
     const ro = new ResizeObserver(() => measure());
-    for (const r of [topRef, playersRef, dockRef]) if (r.current) ro.observe(r.current);
+    for (const r of [topRef, playersRef, dockRef, sideRef]) if (r.current) ro.observe(r.current);
     window.addEventListener('resize', measure);
     return () => {
       ro.disconnect();
@@ -546,7 +549,8 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
   }, [now, deadline, spectator]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- term sheets from bots: never stall the table ----------
-  // Sheets you can't pay for are turned down for you, and you see at most one sheet per bot per quarter.
+  // Sheets you can't pay for are passed for you, and you see at most one sheet per bot per quarter.
+  // Those passes are not a Decline press, so the log must not say you declined.
   const shownFrom = useRef<{ turn: string; from: Record<string, number> }>({ turn: '', from: {} });
   const autoDeclined = useRef<Set<number>>(new Set());
   const turnKey = `${G.turn}:${ctx.turn}`;
@@ -567,7 +571,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
       // Bots already skip founders who visibly hold too few cards: no answer needed (avoids racing their close).
       if (handSize(my.hand) < handSize(o.want)) continue;
       autoDeclined.current.add(o.id);
-      moves.respondOffer(o.id, false);
+      moves.respondOffer(o.id, false, canAfford(my.hand, o.want) ? 'extra' : 'cantpay');
     }
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1398,7 +1402,7 @@ export function GameScreen(props: BoardProps<G> & ExtraProps) {
         <Modal title="Welcome, founder" onClose={closeIntro}>
           <ul className="intro">
             <li>
-              <b>Win:</b> be first to a <b>{G.options.target === 10 ? '$1 billion' : money(G.options.target)} valuation</b>. Each Funding is $100M. A Unicorn is $200M total (+$100M over a Funding).
+              <b>Win:</b> be first to a <b>{G.options.target === 10 ? '$1 billion' : money(G.options.target)} valuation</b>, on your own quarter. Each Funding is $100M. A Unicorn is $200M total (+$100M over a Funding).
             </li>
             <li>
               <b>Start:</b> place 2 Fundings and 2 Features. Pick spots touching high-odds numbers (more dots) and different colors.

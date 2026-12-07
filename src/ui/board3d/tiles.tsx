@@ -5,6 +5,7 @@ import type { Hex } from '../../game/types';
 import { INK } from '../theme';
 import { TOP, iconTexture, leaseTexture, tokenTexture } from './common';
 import { ICON_POS, LEASE_SIGN, dimTerrainMaterial, hackedTerrainMaterial, terrainMaterial, tileGeometry, uTime } from './terrain';
+import { markPick } from './markers';
 
 // ---------- shared token geometry/materials (module singletons) ----------
 
@@ -220,6 +221,7 @@ export const Tile = memo(function Tile({
             }}
             onClick={(e) => {
               e.stopPropagation();
+              markPick();
               onPick!();
             }}
           />

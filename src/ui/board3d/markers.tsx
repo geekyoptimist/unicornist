@@ -93,10 +93,26 @@ function useHover() {
   return [hover, handlers] as const;
 }
 
+/**
+ * A marker click and the canvas tap listener both see the same pointerup.
+ * The canvas listener explains illegal taps ("Can't build there"). If it also
+ * runs for a marker click, a legal placement shows that toast. `markPick`
+ * lets the canvas listener skip the explanation when a marker already took the tap.
+ */
+let pickedAt = 0;
+export function markPick() {
+  pickedAt = performance.now();
+}
+/** True when a build marker took a tap in this gesture. The marker handler can run before the canvas listener samples the clock, so this is a short window, not a strict "after". */
+export function pickedRecently(withinMs = 150) {
+  return pickedAt > 0 && performance.now() - pickedAt < withinMs;
+}
+
 const pickHandler = (onPick?: () => void) =>
   onPick
     ? (e: ThreeEvent<MouseEvent>) => {
         e.stopPropagation();
+        markPick();
         onPick();
       }
     : undefined;

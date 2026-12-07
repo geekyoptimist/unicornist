@@ -25,7 +25,7 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
         <p className="lead">
           Reach a <b>$1B valuation</b> (10 points, $100M each) during your own quarter to IPO and win.
         </p>
-        <p className="tldr">Roll → collect → trade → build. First to $1B wins.</p>
+        <p className="tldr">Roll → collect → trade → build. First to $1B on your own quarter wins.</p>
         <h3>Each Quarter</h3>
         <ol>
           <li>Roll the market. Every tile showing that number pays Revenue: 1 card per Funding next to it, 2 per Unicorn.</li>

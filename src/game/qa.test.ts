@@ -223,6 +223,41 @@ function featurePath(G: G, n: number, skip: Set<number> = new Set()): number[] {
   throw new Error(`no feature path of ${n}`);
 }
 
+describe('B2B Deal answers the player never made', () => {
+  function answer(G: G, ctx: Ctx, pid: string, args: unknown[]) {
+    const spec = (Unicornist.moves as any).respondOffer;
+    return spec.move({ G, ctx, playerID: pid, random: { D6: () => 1, Number: () => 0.2 }, events: { endTurn() {} } }, ...args);
+  }
+
+  function offer(G: G) {
+    G.stage = 'main';
+    G.log = [];
+    G.offers = [{ id: 3, from: '1', to: 'all', give: { ...emptyHand(), code: 1 }, want: { ...emptyHand(), talent: 2 }, responses: {}, openedAt: Date.now() }];
+  }
+
+  it('logs a pass, not a decline, when the sheet was hidden because the player cannot pay', () => {
+    const { G, ctx } = table();
+    offer(G);
+    expect(answer(G, { ...ctx, currentPlayer: '1' }, '0', [3, false, 'cantpay'])).not.toBe(INVALID_MOVE);
+    expect(G.log.map((l) => l.text)).toEqual(['You pass on the B2B Deal. Not enough of the cards they asked for.']);
+    expect(G.offers[0].responses['0']).toBe('decline');
+  });
+
+  it('logs a pass when a second sheet from the same founder is set aside', () => {
+    const { G, ctx } = table();
+    offer(G);
+    expect(answer(G, { ...ctx, currentPlayer: '1' }, '0', [3, false, 'extra'])).not.toBe(INVALID_MOVE);
+    expect(G.log[0].text).toBe('You pass on another B2B Deal from Jeff Bezos this quarter.');
+  });
+
+  it('still says decline when the player presses Decline', () => {
+    const { G, ctx } = table();
+    offer(G);
+    expect(answer(G, { ...ctx, currentPlayer: '1' }, '0', [3, false])).not.toBe(INVALID_MOVE);
+    expect(G.log[0].text).toBe('You decline the B2B Deal.');
+  });
+});
+
 describe('playtest log lines', () => {
   it('records the Feature placed in the seed round', () => {
     const { G, ctx } = table();
