@@ -3083,6 +3083,12 @@ kbd {
 }
 .home-actions .btn.big {
   flex: 1 1 auto;
+  /* The quick-start button names three rivals. Its min-content width is wider
+     than a narrow phone's card, and a nowrap flex item cannot shrink below it,
+     so the right edge used to spill past the card and off-screen under 360px. */
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
 }
 .home-actions .link {
   flex: none;
