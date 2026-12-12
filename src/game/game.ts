@@ -838,7 +838,10 @@ export const Unicornist: Game<G, any, SetupData> = {
       client: false,
       move: (mc: MoveCtx) => {
         const { G, ctx, random } = mc;
-        if (!G.deadline || !G.options.turnSeconds || G.stage === 'lobby' || G.winner || Date.now() < G.deadline) return INVALID_MOVE;
+        // A poll can land after the clock was already settled, or after the turn moved on and the
+        // deadline it read is stale. That is nothing to do, not an illegal move: rejecting it filled
+        // the server log with "invalid move: timeout" for the whole of a normal game.
+        if (!G.deadline || !G.options.turnSeconds || G.stage === 'lobby' || G.winner || Date.now() < G.deadline) return;
         const call = (pid: string, name: string, ...args: any[]) => {
           const m = (Unicornist.moves as any)[name];
           return (typeof m === 'function' ? m : m.move)({ ...mc, playerID: pid }, ...args);
