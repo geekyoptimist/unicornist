@@ -82,7 +82,9 @@ export default function App() {
     return <SoloGame key={solo.key} save={solo} onExit={goHome} onRematch={rematch} />;
   }
   if (DEMO) return <SoloGame save={{ seats: PERSONAS.slice(0, 4).map((p) => ({ name: p.name, isBot: true, persona: p.id })), options: {}, key: 0 }} onExit={() => (location.href = location.pathname)} demo />;
-  if (route.name === 'room') return <OnlineRoom matchID={route.matchID} onExit={goHome} />;
+  // Keyed on the match so a fresh room (a rematch, or an invite opened in the same tab) remounts:
+  // without it the old room's creds and client survive the hash change and the new match never joins.
+  if (route.name === 'room') return <OnlineRoom key={route.matchID} matchID={route.matchID} onExit={goHome} />;
   return (
     <Home
       onSolo={(seats, options, run) => {
