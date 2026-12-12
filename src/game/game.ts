@@ -727,7 +727,10 @@ export const Unicornist: Game<G, any, SetupData> = {
       ignoreStaleStateID: true,
       move: ({ G, ctx, playerID }: MoveCtx, offerId: number, accept: boolean, auto?: 'cantpay' | 'extra') => {
         const o = G.offers.find((x) => x.id === offerId);
-        if (!o || o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
+        // A response can land a beat after the deal closed or endTurn cleared it. That is a no-op,
+        // not an illegal move: erroring here filled the console with invalid-move noise every game.
+        if (!o) return;
+        if (o.from === playerID || isCurrent(ctx, playerID)) return INVALID_MOVE;
         if (accept && !canAfford(G.players[playerID].hand, o.want)) {
           log(G, playerID, `B2B Deal failed: ${says(G, playerID, "can't", "can't")} pay ${handText(o.want)}.`, 'trade');
           return INVALID_MOVE;
